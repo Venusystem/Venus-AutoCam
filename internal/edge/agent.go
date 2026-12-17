@@ -19,15 +19,18 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"time"
 
 	"github.com/Venusystem/venus-guard/internal/checks"
+	"github.com/Venusystem/venus-guard/internal/checks/hikvision"
 	"github.com/Venusystem/venus-guard/internal/edge/tokenstore"
 	"github.com/Venusystem/venus-guard/internal/model"
 	"github.com/Venusystem/venus-guard/internal/monitor"
 	"github.com/Venusystem/venus-guard/internal/update"
+	"github.com/Venusystem/venus-guard/internal/vault"
 )
 
 // Defaults for Options.
@@ -89,6 +92,39 @@ func BuildTasks(c model.Config, profiles []model.Profile) []monitor.Task {
 	return tasks
 }
 
+// VaultPath returns the configured or default credential vault path.
+func VaultPath(c model.Config) string {
+	if c.VaultPath != "" {
+		return c.VaultPath
+	}
+	return filepath.Join(filepath.Dir(c.Database), "vault.json")
+}
+
+// NewAdapter builds the check adapter once per agent run: credential vault,
+// device directory (for parent NVR lookups), per-device TLS policy and the
+// shared session cache.
+func NewAdapter(c model.Config) (checks.Adapter, error) {
+	store, e := vault.Open(VaultPath(c))
+	if e != nil {
+		return checks.Adapter{}, fmt.Errorf("open credential vault: %w", e)
+	}
+	var tlsPolicies map[string]hikvision.TLSPolicy
+	if len(c.DeviceTLS) > 0 {
+		tlsPolicies = make(map[string]hikvision.TLSPolicy, len(c.DeviceTLS))
+		for id, t := range c.DeviceTLS {
+			tlsPolicies[id] = hikvision.TLSPolicy{CAFile: t.CAFile, PinSHA256: t.PinSHA256}
+		}
+	}
+	return checks.Adapter{
+		FFprobe:  c.FFprobe,
+		FFmpeg:   c.FFmpeg,
+		Creds:    checks.VaultSource(store),
+		Devices:  checks.NewDeviceMap(c.Devices),
+		TLS:      tlsPolicies,
+		Sessions: checks.NewSessions(),
+	}, nil
+}
+
 // Agent is one running edge process.
 type Agent struct {
 	cfg         model.Config
@@ -138,14 +174,11 @@ func newAgent(ctx context.Context, c model.Config, profiles []model.Profile, opt
 		opts.UpdatePublicKey = nil
 	}
 	if opts.Runner == nil {
-		// TODO(vault): when internal/vault lands, open it from c.VaultPath and
-		// pass it as the adapter's credential source, e.g.
-		//   v, e := vault.Open(c.VaultPath); checks.Adapter{FFprobe: ..., Creds: v}
-		// Until then authenticated checks report UNKNOWN as before.
-		if c.VaultPath != "" {
-			log.Print("vault_path is set but the credential vault is not wired into this build yet")
+		adapter, e := NewAdapter(c)
+		if e != nil {
+			return nil, e
 		}
-		opts.Runner = checks.Adapter{FFprobe: c.FFprobe}
+		opts.Runner = adapter
 	}
 	a := &Agent{
 		cfg:          c,

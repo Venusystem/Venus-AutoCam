@@ -61,6 +61,7 @@ func TestVerifyRejectsTampering(t *testing.T) {
 		"signature": {badSig, pub},
 		"wrong key": {good, otherPub},
 		"no key":    {good, nil},
+		"v prefix":  {signed(t, priv, "v1.2.3", []byte("binary")), pub},
 	}
 	for name, c := range cases {
 		if Verify(c.info, c.key) == nil {

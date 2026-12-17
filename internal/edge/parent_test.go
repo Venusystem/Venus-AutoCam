@@ -137,3 +137,27 @@ func TestParentNVRFailMakesViaNVRChecksUnknown(t *testing.T) {
 		t.Fatal("FAIL must pass through when NVR is up")
 	}
 }
+
+func TestNewAdapterWiresVaultDevicesAndTLS(t *testing.T) {
+	dir := t.TempDir()
+	c, _ := parentFixture()
+	c.Database = dir + "/edge.db"
+	c.FFmpeg = "/opt/ffmpeg"
+	c.DeviceTLS = map[string]model.DeviceTLS{"nvr-01": {CAFile: "ca.pem", PinSHA256: "ab"}}
+	a, e := NewAdapter(c)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if a.Creds == nil || a.Sessions == nil || a.FFmpeg != "/opt/ffmpeg" {
+		t.Fatalf("adapter not wired: %+v", a)
+	}
+	if d, ok := a.Devices.Device("nvr-01"); !ok || d.Kind != "nvr" {
+		t.Fatal("device directory missing NVR")
+	}
+	if p := a.TLS["nvr-01"]; p.CAFile != "ca.pem" || p.PinSHA256 != "ab" {
+		t.Fatalf("tls policy %+v", p)
+	}
+	if VaultPath(c) != dir+"/vault.json" {
+		t.Fatalf("default vault path %s", VaultPath(c))
+	}
+}

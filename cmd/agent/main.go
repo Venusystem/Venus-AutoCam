@@ -23,6 +23,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/Venusystem/venus-guard/internal/edge"
@@ -33,8 +34,21 @@ import (
 )
 
 // version is set at build time: -ldflags "-X main.version=1.2.3".
-// It must be a semantic version for update comparisons.
-var version = "0.2.0-dev"
+// Release builds use a semantic version; "dev" builds cannot accept
+// updates because their version cannot be compared.
+var version = "dev"
+
+// defaultConfigPath is %ProgramData%\VenusGuard\agent.local.json on Windows
+// (where the installer writes it, so `install-service` needs no flags) and
+// agent.local.json in the working directory elsewhere.
+func defaultConfigPath() string {
+	if runtime.GOOS == "windows" {
+		if pd := os.Getenv("ProgramData"); pd != "" {
+			return filepath.Join(pd, "VenusGuard", "agent.local.json")
+		}
+	}
+	return "agent.local.json"
+}
 
 func main() {
 	os.Exit(realMain(os.Args[1:], os.Stdout, os.Stderr))
@@ -100,7 +114,7 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 func newFlags(name string, stderr io.Writer) (*flag.FlagSet, *string) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	cfg := fs.String("config", "agent.local.json", "configuration path")
+	cfg := fs.String("config", defaultConfigPath(), "configuration path")
 	return fs, cfg
 }
 
@@ -120,6 +134,12 @@ func loadConfig(path string) (model.Config, []model.Profile, error) {
 	for _, f := range []*string{&c.ProfilesFile, &c.Database, &c.TokenPath, &c.LogFile, &c.VaultPath} {
 		if *f != "" && *f != ":memory:" && !filepath.IsAbs(*f) {
 			*f = filepath.Join(base, *f)
+		}
+	}
+	for id, t := range c.DeviceTLS {
+		if t.CAFile != "" && !filepath.IsAbs(t.CAFile) {
+			t.CAFile = filepath.Join(base, t.CAFile)
+			c.DeviceTLS[id] = t
 		}
 	}
 	if e = model.Load(c.ProfilesFile, &p); e != nil {

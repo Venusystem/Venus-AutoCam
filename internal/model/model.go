@@ -41,9 +41,9 @@ type Check struct {
 // viaParentTypes are check types whose answer comes from the parent NVR
 // (channel status, recording search, video-loss), not the camera's own address.
 var viaParentTypes = map[string]bool{
-	"hikvision-channel-status": true,
-	"recording-search":         true,
-	"video-loss":               true,
+	CheckHikChannel: true,
+	CheckRecording:  true,
+	CheckVideoLoss:  true,
 }
 
 // RoutesViaParent reports whether the check depends on the parent NVR being reachable.
@@ -79,12 +79,24 @@ type Config struct {
 	UpdatePublicKey string `json:"update_public_key,omitempty"`
 	// UpdateCheckMinutes is the update poll interval. Zero means 360; negative disables.
 	UpdateCheckMinutes int `json:"update_check_minutes,omitempty"`
-	// VaultPath is reserved for the local device credential vault (owned by
-	// another workstream). The agent does not open it yet.
+	// VaultPath is the local device credential vault (internal/vault).
+	// Empty means vault.json next to the database.
 	VaultPath string `json:"vault_path,omitempty"`
+	// FFmpeg is the ffmpeg binary used by frozen-video checks.
+	FFmpeg string `json:"ffmpeg,omitempty"`
+	// DeviceTLS sets per-device HTTPS trust (keyed by device ID); a device
+	// listed here is contacted over HTTPS.
+	DeviceTLS map[string]DeviceTLS `json:"device_tls,omitempty"`
 	// LogFile enables a size-capped rotating log file. LogMaxBytes defaults to 10 MiB.
 	LogFile     string `json:"log_file,omitempty"`
 	LogMaxBytes int64  `json:"log_max_bytes,omitempty"`
+}
+
+// DeviceTLS is a device's HTTPS trust policy: a CA bundle and/or a
+// SHA-256 pin of the leaf certificate.
+type DeviceTLS struct {
+	CAFile    string `json:"ca_file,omitempty"`
+	PinSHA256 string `json:"pin_sha256,omitempty"`
 }
 
 // Lanes is the number of concurrent workers per scheduler lane.

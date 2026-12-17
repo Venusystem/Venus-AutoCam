@@ -16,6 +16,15 @@ an ordered outbox in SQLite, and talks to the cloud over the agent protocol in
 | `venus-agent apply-update -config FILE` | Re-verifies a staged signed update and swaps binaries (run with the service stopped). |
 | `venus-agent version` | Print the build version. |
 
+Without `-config`, every command uses `%ProgramData%\VenusGuard\agent.local.json`
+on Windows (so the installer can run `install-service` with no flags) and
+`agent.local.json` in the working directory elsewhere. A config with an empty
+`devices` list is valid: the agent starts and heartbeats with zero devices.
+
+The default build version is `dev`; release builds must pass a semantic
+version, otherwise update checks fail the version comparison and no update is
+ever staged.
+
 Build with a version and (optionally) the update public key:
 
 ```
@@ -83,7 +92,9 @@ service SID modify.
 ## Signed updates
 
 `GET /v1/agent/update` → `{version, url, sha256, signature}` or 204. The agent
-verifies the ed25519 signature over `version + "\n" + sha256`, refuses
+verifies the ed25519 signature (std base64) over exactly
+`version + "\n" + sha256hex` (lowercase hex; version as sent, without a leading
+"v") with a public key given as std base64 of the 32 raw bytes, refuses
 downgrades and same versions (semver), downloads over HTTPS only (200 MiB cap),
 verifies sha256 and stages `venus-agent.exe.new` plus the signed manifest
 `venus-agent.exe.new.json` next to the binary. It then exits with **code 75**

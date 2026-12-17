@@ -302,3 +302,26 @@ func TestRejectedAndSuspendedKeepMonitoring(t *testing.T) {
 		})
 	}
 }
+
+// The installer writes a config with no devices; the agent must still
+// start, open the vault and heartbeat.
+func TestZeroDevicesStillHeartbeats(t *testing.T) {
+	cloud := newFakeCloud(t)
+	cloud.set(func(f *fakeCloud) { f.tokens["static"] = true })
+	c := model.Config{CloudURL: cloud.srv.URL, Database: filepath.Join(t.TempDir(), "edge.db")}
+	if e := model.Validate(c, nil); e != nil {
+		t.Fatalf("empty device list must validate: %v", e)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, c, nil, fastOptions(StaticCredentials("static"))) }()
+	eventually(t, 5*time.Second, "heartbeat with zero devices", func() bool {
+		cloud.mu.Lock()
+		defer cloud.mu.Unlock()
+		return len(cloud.heartbeats) >= 2 && cloud.heartbeats[0].Devices == 0 && cloud.heartbeats[0].Checks == 0
+	})
+	cancel()
+	if e := <-done; e != nil {
+		t.Fatal(e)
+	}
+}

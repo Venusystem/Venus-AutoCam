@@ -57,9 +57,9 @@ const (
 // frozen-video to the video lane; everything else to the api lane.
 func LaneFor(checkType string) string {
 	switch checkType {
-	case "tcp":
+	case model.CheckTCP:
 		return LaneTCP
-	case "rtsp", "frozen-video":
+	case model.CheckRTSP, model.CheckFrozenVideo:
 		return LaneVideo
 	default:
 		return LaneAPI

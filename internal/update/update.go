@@ -89,6 +89,9 @@ func Verify(info Info, pub ed25519.PublicKey) error {
 	if len(pub) != ed25519.PublicKeySize {
 		return errors.New("no update public key configured")
 	}
+	if strings.HasPrefix(info.Version, "v") {
+		return errors.New("update version must not have a leading \"v\"")
+	}
 	if _, e := ParseVersion(info.Version); e != nil {
 		return e
 	}
