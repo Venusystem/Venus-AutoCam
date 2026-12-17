@@ -7,7 +7,7 @@ RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:1.30-alpine
+FROM nginxinc/nginx-unprivileged:1.31-alpine
 LABEL org.opencontainers.image.title="venus-guard-web" \
       org.opencontainers.image.vendor="ATOVA Technologies Ltd"
 COPY nginx.conf /etc/nginx/conf.d/default.conf
