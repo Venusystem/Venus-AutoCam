@@ -107,12 +107,12 @@ type SearchMatch struct {
 // SearchResult is a CMSearchResult document. Real firmware uses
 // <searchMatchItem>; the RaCM specification example uses <matchElement>.
 type SearchResult struct {
-	XMLName       xml.Name
-	ResponseOK    string        `xml:"responseStatus"`
-	StatusString  string        `xml:"responseStatusStrg"`
-	NumOfMatches  int           `xml:"numOfMatches"`
-	Items         []SearchMatch `xml:"matchList>searchMatchItem"`
-	SpecItems     []SearchMatch `xml:"matchList>matchElement"`
+	XMLName      xml.Name
+	ResponseOK   string        `xml:"responseStatus"`
+	StatusString string        `xml:"responseStatusStrg"`
+	NumOfMatches int           `xml:"numOfMatches"`
+	Items        []SearchMatch `xml:"matchList>searchMatchItem"`
+	SpecItems    []SearchMatch `xml:"matchList>matchElement"`
 }
 
 // Matches returns all segments regardless of element naming.
@@ -121,7 +121,9 @@ func (r SearchResult) Matches() []SearchMatch {
 }
 
 // More reports whether the device has further result pages.
-func (r SearchResult) More() bool { return strings.EqualFold(strings.TrimSpace(r.StatusString), "MORE") }
+func (r SearchResult) More() bool {
+	return strings.EqualFold(strings.TrimSpace(r.StatusString), "MORE")
+}
 
 // NoMatches reports the documented "NO MATCHES" outcome.
 func (r SearchResult) NoMatches() bool {
