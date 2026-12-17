@@ -71,6 +71,8 @@ type Branding = {display_name?:string; primary_color?:string; logo_url?:string};
 | POST | /v1/support-grants | company.manage | `{hours (1-72), reason}` |
 | DELETE | /v1/support-grants/{id} | company.manage | revoke |
 | PUT | /v1/company/branding | company.manage | `Branding` |
+| GET | /v1/company/settings | company.manage | `{digest:'off'|'daily'|'weekly', escalation:{level,after_minutes}[]}` |
+| PUT | /v1/company/settings | company.manage | same shape; escalation levels consecutive from 2, increasing minutes |
 
 Report kinds: `daily-health`, `camera-availability`, `nvr-availability`,
 `downtime`, `recording-integrity`, `technician-performance`,
@@ -127,7 +129,16 @@ type SupportGrant = {id:number; granted_by:string; reason:string; created_at:str
 | GET | /v1/admin/metadata/{kind} | versions of `profiles|permissions|policies` |
 | POST | /v1/admin/metadata/{kind} | `{body}` → validates, stores as draft version |
 | POST | /v1/admin/metadata/{kind}/{version}/activate | validated activation |
+| GET/POST | /v1/admin/releases | agent releases; POST `{version,url,sha256,signature}` is rejected unless the ed25519 signature verifies against UPDATE_SIGNING_PUBLIC_KEY |
 | POST | /v1/admin/companies/{id}/access | requires an active customer-issued support grant; switches session into the company with `support_access=true` |
+
+## Provider callbacks
+| Method | Path | Notes |
+|---|---|---|
+| POST | /v1/providers/sms/receipt | header `X-Venus-Webhook-Secret` = SMS_WEBHOOK_SECRET; body `{message_id,status:'delivered'|'failed'|'undelivered'|'expired',cost_micros?}` |
+
+Notification statuses: `pending, sent, delivered, undelivered, failed, cancelled, rate_limited, quota_exceeded, not_configured`.
+`Usage` also contains `unlicensed_devices` (devices reported beyond the package limit; visible but not alerted).
 
 ## Agent protocol (bearer agent token, never a session)
 | Method | Path | Body | Response |
