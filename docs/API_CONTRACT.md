@@ -93,6 +93,7 @@ type Agent = {id:string; site_id:string; name:string; status:'pending'|'active'|
 type Check = {check_id:string; status:'PASS'|'FAIL'|'UNKNOWN'|'NOT_SUPPORTED'; detail:string; at:string};
 type Device = {site_id:string; agent_id:string; device_id:string; name:string; kind:'camera'|'nvr'; parent_id:string;
                health:'healthy'|'offline'|'degraded'|'unverified'|'parent_unavailable'|'unlicensed'; licensed:boolean; checks:Check[]};
+// healthy = no FAIL/UNKNOWN and at least one non-connectivity check PASSed; NOT_SUPPORTED does not block it.
 type Incident = {id:number; site_id:string; agent_id:string; device_id:string; check_id:string; name:string;
                  state:'suspected'|'confirmed'|'acknowledged'|'assigned'|'maintenance'|'recovering'|'resolved';
                  severity:'critical'|'major'|'minor'|'info'; assignee_id:string|null; assignee_name:string|null;

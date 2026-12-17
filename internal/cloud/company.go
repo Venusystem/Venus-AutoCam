@@ -261,9 +261,12 @@ func (s *Server) revokeAgent(w http.ResponseWriter, r *http.Request, ses *sessio
 // ---- Devices ---------------------------------------------------------------
 
 // deviceQuery derives per-device health from latest check states.
-// healthy: all checks PASS; offline: connectivity FAIL; degraded: another
-// check FAIL; parent_unavailable: parent NVR connectivity FAIL; unverified:
-// UNKNOWN/NOT_SUPPORTED checks or stale site; unlicensed: over package limit.
+// healthy: no FAIL or UNKNOWN, and at least one check other than connectivity
+// PASSed (reachability alone never proves recording); NOT_SUPPORTED checks are
+// listed per check but do not by themselves prevent healthy. offline:
+// connectivity FAIL; degraded: another check FAIL; parent_unavailable: parent
+// NVR connectivity FAIL; unverified: UNKNOWN checks, only connectivity
+// verified, or stale site; unlicensed: over package limit.
 const deviceQuery = `SELECT d.agent_id, a.site_id, d.device_id, d.name, d.kind, d.parent_id, d.licensed,
 	CASE
 	  WHEN NOT d.licensed THEN 'unlicensed'
@@ -272,7 +275,7 @@ const deviceQuery = `SELECT d.agent_id, a.site_id, d.device_id, d.name, d.kind, 
 	       AND d.parent_id<>'' THEN 'parent_unavailable'
 	  WHEN bool_or(h.check_id='connectivity' AND h.status='FAIL') THEN 'offline'
 	  WHEN bool_or(h.status='FAIL') THEN 'degraded'
-	  WHEN bool_and(h.status='PASS') THEN 'healthy'
+	  WHEN bool_and(h.status IN ('PASS','NOT_SUPPORTED')) AND bool_or(h.status='PASS' AND h.check_id<>'connectivity') THEN 'healthy'
 	  ELSE 'unverified' END AS health,
 	COALESCE(jsonb_agg(jsonb_build_object('check_id',h.check_id,
 	  'status',CASE WHEN a.last_seen IS NULL OR a.last_seen <= now()-interval '3 minutes' THEN 'UNKNOWN' ELSE h.status END,

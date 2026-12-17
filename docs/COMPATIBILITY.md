@@ -20,14 +20,17 @@
 | Heartbeat | Source implemented | 30s edge heartbeat, 3 min stale threshold, 30s sweep plus alert delay. Cannot infer power vs Internet. |
 | SMS | Generic HTTPS sender implementation | Provider-specific fields/auth, delivery receipts and pricing pending. HTTP 2xx means acceptance, not delivery. |
 | Email | SMTP STARTTLS implementation | Provider credentials and real delivery test pending. |
-| Windows | Service source + Inno template | Not built or tested on Windows; ACL-protected token file, not DPAPI. |
-| React | Real API read-only dashboard source | No browser/build verification; no management UI or notification history screen. |
+| Windows | Native service (`install-service`), DPAPI token store and credential vault, Inno template | Cross-compiled only; never run on Windows. The DPAPI machine→service hand-off and `configure-service.ps1` (still v0.1 token-file flow) are untested and unaligned. |
+| React | Company dashboard and admin portal (tabs/dialogs) on the real API | Lint, 34 unit tests and build pass. Browser walk-through against a real local backend: admin login → create company → forced password change → site → enrollment code → live devices/incidents (Playwright, Chromium, 2026-12-17). Not tested in other browsers, on mobile or with a screen reader. |
+| Outage correlation | One outage, one incident: cameras' via-NVR checks report UNKNOWN while the NVR's connectivity is FAIL; a device's other direct checks (ISAPI disk/channel/device-info, RTSP) report UNKNOWN "device unreachable" while its own connectivity is FAIL; the cloud holds same-device and child incidents suppressed | Verified against the simulator (before: 4 confirmed NVR incidents per outage; after: 1) and by `TestOwnConnectivity*` tests. Requires each profile to keep a `connectivity` check; devices without one are not gated. |
+| Device health | `healthy` needs no FAIL/UNKNOWN **and** a PASS from a check other than connectivity; NOT_SUPPORTED checks are shown per check but do not block healthy | Reachability alone is never reported healthy (`TestDeviceHealthNeedsMoreThanConnectivity`). |
 | Scale | Worker limits 32 TCP / 8 API / 4 video | 64-task synthetic test provided; real NVR/CPU/network benchmark pending. |
-| Security | Scoped bearer tokens, HTTPS requirement, local video | Not hardened: no RLS, mTLS, RBAC, signed binaries (credential vault implemented, Windows execution unverified), retention, rate limiting or penetration test. |
+| Security | PostgreSQL RLS per company, Argon2id sessions + CSRF, RBAC, lockout and rate limiting, audited time-boxed support access, append-only audit log, retention, ed25519-signed agent updates, local credential vault | No MFA/SSO, no mTLS for agents, rate limiting is per replica, the cloud DB user is still a superuser (gate G-SEC-2), no penetration test. RTSP passwords appear in the ffprobe/ffmpeg command line while a probe runs. |
 
-**Hikvision/ONVIF/vault status (Workstream B):** the rows above describe adapter code in
-`internal/checks/**`, `internal/vault`, `cmd/discover` and `cmd/simulator`. Until
-`internal/edge` constructs `checks.Adapter` with `Creds`, `Devices`, `TLS` and `Sessions`,
-authenticated checks in a running agent report UNKNOWN ("Credential vault not configured").
-No Hikvision model or firmware has been tested; every new check stays disabled in the
-production profiles until hardware UAT. Check types and options: `internal/checks/README.md`.
+**Hikvision/ONVIF/vault status:** the agent builds `checks.Adapter` with the vault,
+device list and TLS policies (`internal/edge.NewAdapter`). Authenticated ISAPI checks
+ran end to end against the Digest-protected simulator on 2026-12-17: enrollment,
+recording/HDD faults, recovery, NVR outage and site-unreachable incidents. That
+proves the pipeline only. No Hikvision model or firmware has been tested; every new
+check stays disabled in the production profiles until hardware UAT. Check types and
+options: `internal/checks/README.md`.

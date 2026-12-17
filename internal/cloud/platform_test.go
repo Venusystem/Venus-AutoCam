@@ -263,10 +263,14 @@ func TestRowLevelSecurityBlocksUnfilteredQueries(t *testing.T) {
 	}
 }
 
+// fakeSender records deliveries. Sweep and Dispatch are platform-wide and the
+// test database is not reset between runs, so a sender with only set ignores
+// (but acknowledges) messages for other tests' recipients.
 type fakeSender struct {
 	mu   sync.Mutex
 	sent []notify.Message
 	fail bool
+	only string
 }
 
 func (f *fakeSender) Send(_ context.Context, m notify.Message) (notify.Receipt, error) {
@@ -275,9 +279,15 @@ func (f *fakeSender) Send(_ context.Context, m notify.Message) (notify.Receipt, 
 	if f.fail {
 		return notify.Receipt{}, fmt.Errorf("provider down")
 	}
+	if f.only != "" && m.To != f.only {
+		return notify.Receipt{ProviderID: "other-test"}, nil
+	}
 	f.sent = append(f.sent, m)
 	return notify.Receipt{ProviderID: fmt.Sprint("msg-", len(f.sent)), CostMicros: 30000}, nil
 }
+
+// uniquePhone returns an E.164-style number unique to this harness.
+func uniquePhone(h *harness) string { return "+2557" + h.sfx[len(h.sfx)-8:] }
 
 func (f *fakeSender) count(substr string) int {
 	f.mu.Lock()
@@ -297,16 +307,17 @@ func TestIncidentLifecycleSuppressionAndNotifications(t *testing.T) {
 	root := h.admin()
 	c, cid := h.company(root, "life", "professional")
 	agentID, agent := h.enrollAgent(c, "main")
-	c.must("POST", "/v1/recipients", map[string]any{"channel": "sms", "address": "+255700000001", "level": 1, "min_severity": "minor"})
-	c.must("POST", "/v1/recipients", map[string]any{"channel": "email", "address": "boss@example.test", "level": 2})
-	email, sms := &fakeSender{}, &fakeSender{}
+	smsTo, emailTo := uniquePhone(h), "boss-"+h.sfx+"@example.test"
+	c.must("POST", "/v1/recipients", map[string]any{"channel": "sms", "address": smsTo, "level": 1, "min_severity": "minor"})
+	c.must("POST", "/v1/recipients", map[string]any{"channel": "email", "address": emailTo, "level": 2})
+	email, sms := &fakeSender{only: emailTo}, &fakeSender{only: smsTo}
 	senders := map[string]notify.Sender{"email": email, "sms": sms}
 	step := func() {
 		t.Helper()
 		if err := h.s.Sweep(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if err := h.s.Dispatch(ctx, senders, 100); err != nil {
+		if err := h.s.Dispatch(ctx, senders, 5000); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -513,4 +524,85 @@ func TestMetadataValidationAndActivation(t *testing.T) {
 	def.RecoveryHoldSeconds = 60
 	out = root.must("POST", "/v1/admin/metadata/policies", map[string]any{"body": def})
 	root.must("POST", fmt.Sprintf("/v1/admin/metadata/policies/%d/activate", int(out["version"].(float64))), nil)
+}
+
+// An NVR outage must raise one incident, not one per ISAPI check: a suspected
+// disk/channel incident on a device whose own connectivity is FAIL is held
+// suppressed, and resolves silently when the device returns healthy.
+func TestOwnConnectivityOutageSuppressesSameDeviceChecks(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	root := h.admin()
+	c, _ := h.company(root, "selfdown", "professional")
+	agentID, agent := h.enrollAgent(c, "main")
+	smsTo := uniquePhone(h)
+	c.must("POST", "/v1/recipients", map[string]any{"channel": "sms", "address": smsTo, "level": 1, "min_severity": "info"})
+	sms := &fakeSender{only: smsTo}
+	senders := map[string]notify.Sender{"sms": sms, "email": &fakeSender{only: "none"}}
+	step := func() {
+		t.Helper()
+		if err := h.s.Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.s.Dispatch(ctx, senders, 5000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agent.send(ev(1, "nvr", "nvr", "", "connectivity", "PASS"), ev(2, "nvr", "nvr", "", "disk-health", "PASS"))
+	// ISAPI raced ahead of the TCP check: disk FAIL arrives, then connectivity FAIL.
+	agent.send(ev(3, "nvr", "nvr", "", "disk-health", "FAIL"), ev(4, "nvr", "nvr", "", "connectivity", "FAIL"))
+	step()
+	if st, _ := h.incident(agentID, "nvr", "connectivity"); st != "confirmed" {
+		t.Fatal("connectivity incident not confirmed:", st)
+	}
+	if st, sup := h.incident(agentID, "nvr", "disk-health"); st != "suspected" || !sup {
+		t.Fatal("disk incident during own outage must stay suppressed:", st, sup)
+	}
+	if sms.count("disk") != 0 || sms.count("Dev nvr") != 1 {
+		t.Fatalf("one outage must send one alert: %+v", sms.sent)
+	}
+	// Device returns and the disk is fine: the held incident resolves silently.
+	agent.send(ev(5, "nvr", "nvr", "", "connectivity", "PASS"), ev(6, "nvr", "nvr", "", "disk-health", "PASS"))
+	step()
+	if st, _ := h.incident(agentID, "nvr", "disk-health"); st != "resolved" {
+		t.Fatal("suppressed disk incident must resolve:", st)
+	}
+	// A disk FAIL while the NVR is reachable is a genuine fault and confirms.
+	agent.send(ev(7, "nvr", "nvr", "", "disk-health", "FAIL"))
+	step()
+	if st, sup := h.incident(agentID, "nvr", "disk-health"); st != "confirmed" || sup {
+		t.Fatal("genuine disk fault must confirm:", st, sup)
+	}
+}
+
+// Health must never be claimed from reachability alone, but a capability the
+// device lacks (NOT_SUPPORTED) must not keep a verified device out of healthy.
+func TestDeviceHealthNeedsMoreThanConnectivity(t *testing.T) {
+	h := newHarness(t)
+	root := h.admin()
+	c, _ := h.company(root, "health", "professional")
+	_, agent := h.enrollAgent(c, "main")
+	agent.send(
+		// Verified by channel status and recording search; video-loss unsupported.
+		ev(1, "cam-ok", "camera", "", "connectivity", "PASS"),
+		ev(2, "cam-ok", "camera", "", "recording", "PASS"),
+		ev(3, "cam-ok", "camera", "", "video-loss", "NOT_SUPPORTED"),
+		// Only reachable: recording cannot be checked on this device.
+		ev(4, "cam-tcp", "camera", "", "connectivity", "PASS"),
+		ev(5, "cam-tcp", "camera", "", "recording", "NOT_SUPPORTED"),
+		// Authentication problem: UNKNOWN is never healthy.
+		ev(6, "cam-auth", "camera", "", "connectivity", "PASS"),
+		ev(7, "cam-auth", "camera", "", "recording", "UNKNOWN"),
+	)
+	got := map[string]string{}
+	for _, it := range c.must("GET", "/v1/devices", nil)["items"].([]any) {
+		m := it.(map[string]any)
+		got[m["device_id"].(string)] = m["health"].(string)
+	}
+	want := map[string]string{"cam-ok": "healthy", "cam-tcp": "unverified", "cam-auth": "unverified"}
+	for id, w := range want {
+		if got[id] != w {
+			t.Errorf("%s: health %q, want %q", id, got[id], w)
+		}
+	}
 }

@@ -41,6 +41,7 @@ const (
 	DefaultUpdateInterval    = 6 * time.Hour
 	DefaultParentCheckID     = "connectivity"
 	ParentUnavailableDetail  = "parent NVR unavailable"
+	SelfUnreachableDetail    = "device unreachable; see connectivity check"
 )
 
 // Options carries runtime dependencies. Zero durations use the defaults.
@@ -138,6 +139,7 @@ type Agent struct {
 
 	mu           sync.Mutex
 	parentFailed map[string]bool // NVR device ID -> parent check is FAIL
+	selfFailed   map[string]bool // any device ID -> its own parent check (connectivity) is FAIL
 }
 
 // Run starts the agent and blocks until ctx is cancelled, a fatal local
@@ -188,6 +190,7 @@ func newAgent(ctx context.Context, c model.Config, profiles []model.Profile, opt
 		started:      time.Now(),
 		parentCheck:  c.ParentCheckID,
 		parentFailed: map[string]bool{},
+		selfFailed:   map[string]bool{},
 	}
 	if a.parentCheck == "" {
 		a.parentCheck = DefaultParentCheckID
@@ -250,9 +253,12 @@ func (a *Agent) consume(o monitor.Outcome) error {
 	if e != nil {
 		return fmt.Errorf("save check result: %w", e)
 	}
-	if o.Task.Device.Kind == "nvr" && o.Task.Check.ID == a.parentCheck {
+	if o.Task.Check.ID == a.parentCheck {
 		a.mu.Lock()
-		a.parentFailed[o.Task.Device.ID] = st.Status == model.Fail
+		a.selfFailed[o.Task.Device.ID] = st.Status == model.Fail
+		if o.Task.Device.Kind == "nvr" {
+			a.parentFailed[o.Task.Device.ID] = st.Status == model.Fail
+		}
 		a.mu.Unlock()
 	}
 	return nil
@@ -270,7 +276,11 @@ func (a *Agent) loadParentStates(ctx context.Context) error {
 		}
 	}
 	for _, r := range rows {
-		if nvr[r.DeviceID] && r.CheckID == a.parentCheck {
+		if r.CheckID != a.parentCheck {
+			continue
+		}
+		a.selfFailed[r.DeviceID] = r.State.Status == model.Fail
+		if nvr[r.DeviceID] {
 			a.parentFailed[r.DeviceID] = r.State.Status == model.Fail
 		}
 	}
@@ -298,9 +308,30 @@ func (a *Agent) skip(t monitor.Task) (model.Result, bool) {
 
 // gateParent covers the race where the NVR failed while a via-NVR probe was
 // in flight: a FAIL is reported as UNKNOWN instead.
+//
+// It also stops one outage from looking like several faults: while a
+// device's own connectivity check is FAIL, a FAIL from any of its other
+// checks (typically "Device unreachable" from ISAPI) says nothing about disks
+// or channels, so it is reported as UNKNOWN. The connectivity check carries
+// the outage. Only checks that contact the device itself are gated: a
+// camera's via-NVR answers stay meaningful when the camera is down. Devices
+// without a connectivity check are not gated.
 func (a *Agent) gateParent(o monitor.Outcome) monitor.Outcome {
-	if o.Result.Status == model.Fail && a.parentDown(o.Task) {
+	if o.Result.Status != model.Fail {
+		return o
+	}
+	if a.parentDown(o.Task) {
 		o.Result = model.Result{Status: model.Unknown, Detail: ParentUnavailableDetail}
+		return o
+	}
+	direct := o.Task.Device.ParentID == "" || !o.Task.Check.RoutesViaParent()
+	if direct && o.Task.Check.ID != a.parentCheck {
+		a.mu.Lock()
+		down := a.selfFailed[o.Task.Device.ID]
+		a.mu.Unlock()
+		if down {
+			o.Result = model.Result{Status: model.Unknown, Detail: SelfUnreachableDetail}
+		}
 	}
 	return o
 }

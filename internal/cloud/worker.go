@@ -203,7 +203,9 @@ func (s *Server) confirmSuspected(ctx context.Context, tx *sql.Tx, stale string)
 	rows, err := tx.QueryContext(ctx, `SELECT i.id,i.company_id,i.severity,i.device_id,
 		(a.last_seen < now()-$1::interval) AS agent_stale,
 		EXISTS(SELECT 1 FROM devices d JOIN device_health p ON p.agent_id=d.agent_id AND p.device_id=d.parent_id
-			AND p.check_id='connectivity' AND p.status='FAIL' WHERE d.agent_id=i.agent_id AND d.device_id=i.device_id AND d.parent_id<>'') AS parent_down,
+			AND p.check_id='connectivity' AND p.status='FAIL' WHERE d.agent_id=i.agent_id AND d.device_id=i.device_id AND d.parent_id<>'')
+		OR (i.check_id<>'connectivity' AND EXISTS(SELECT 1 FROM devices d JOIN device_health h ON h.agent_id=d.agent_id AND h.device_id=d.device_id
+			AND h.check_id='connectivity' AND h.status='FAIL' WHERE d.agent_id=i.agent_id AND d.device_id=i.device_id AND d.parent_id='')) AS parent_down,
 		EXISTS(SELECT 1 FROM maintenance_windows m WHERE m.company_id=i.company_id AND now() BETWEEN m.starts_at AND m.ends_at
 			AND (m.device_id IS NULL OR m.device_id=i.device_id) AND (m.site_id IS NULL OR m.site_id=a.site_id)) AS in_maintenance,
 		EXTRACT(EPOCH FROM now()-i.started_at)::bigint
@@ -235,7 +237,8 @@ func (s *Server) confirmSuspected(ctx context.Context, tx *sql.Tx, stale string)
 			}
 			err = s.recordEvent(ctx, tx, c.company, c.id, "system", "maintenance", "suspected", "maintenance", "Scheduled maintenance window")
 		case c.device != "@agent" && (c.agentStale || c.parentDown):
-			// Dependent alert: hold it while the site or parent NVR is down.
+			// Dependent alert: hold it while the site, the parent NVR or the
+			// device's own connectivity is down; that outage has its own incident.
 			_, err = tx.ExecContext(ctx, "UPDATE incidents SET suppressed=true WHERE id=$1 AND NOT suppressed", c.id)
 		case c.age >= int64(pol.ConfirmAfterSeconds[c.sev]):
 			if _, err = tx.ExecContext(ctx, "UPDATE incidents SET state='confirmed',confirmed_at=now(),suppressed=false,escalation_level=1 WHERE id=$1", c.id); err != nil {

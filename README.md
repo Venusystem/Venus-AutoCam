@@ -1,50 +1,133 @@
 # Venus Guard — CCTV & Infrastructure Monitoring
-**ATOVA Technologies Ltd · v0.1.0 engineering starter · December 2026**
+**ATOVA Technologies Ltd · v0.2 development build · December 2026**
 
-Multi-tenant, multi-site CCTV infrastructure monitoring for 64+ Hikvision IP cameras per site. One Go edge agent per site, persistent SQLite state/outbox, PostgreSQL cloud API, React/TypeScript health dashboard, SMS and SMTP alert adapters. No continuous footage is uploaded.
+Multi-tenant SaaS for monitoring CCTV infrastructure. Each customer site runs one Go
+agent. The agent checks Hikvision NVRs/cameras (ISAPI, ONVIF, RTSP/FFprobe), keeps
+state and an ordered outbox in SQLite, and talks **outbound only** to a Go +
+PostgreSQL cloud API. The cloud raises incidents, sends SMS/e-mail alerts and serves
+a React dashboard. Footage and camera credentials stay on site.
 
-**Status:** source starter, not a production release. Read [compatibility](docs/COMPATIBILITY.md) and [validation](docs/VALIDATION.md) before installing at customer sites. Actual Hikvision credentials, recording, disk and channel-state integrations are not complete.
+**Status: not production-ready.** All 16 gates in
+[docs/RELEASE_GATES.md](docs/RELEASE_GATES.md) are unmet. No real Hikvision model or
+firmware has been tested, and the agent has not run on real Windows. Read
+[COMPATIBILITY](docs/COMPATIBILITY.md) before installing anything at a customer site.
 
-## Quick start (development PC)
-Prerequisites: Go 1.23+, Docker Compose, optionally Python 3, Node 22, FFprobe. Open a terminal at this repository root.
-1. Copy `.env.example` to `.env`. Generate three distinct secrets. In PowerShell use this command once per secret:
-   ```powershell
-   [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+## What exists
+- **Cloud** (`cmd/cloud`, `internal/cloud`): PostgreSQL with row-level security per
+  company. Includes:
+  - Argon2id login sessions with CSRF protection, RBAC and lockout.
+  - A platform (ATOVA) admin portal. Its access to customer data is granted by the
+    customer for a fixed time and audited.
+  - Agent enrollment codes, token rotation and revocation, and signed agent updates.
+  - The incident lifecycle (suspected → confirmed → acknowledged → assigned →
+    maintenance → recovering → resolved), with NVR and site suppression.
+  - Escalation, notification queueing with retries, quotas and usage tracking.
+  - Subscription limits, nine reports (CSV/XLSX/PDF) and an append-only audit log.
+- **Agent** (`cmd/agent`, `internal/edge`, `internal/monitor`):
+  - Bounded worker lanes and an offline outbox with compaction.
+  - DPAPI credential and token storage on Windows.
+  - Runs as a Windows service. See [cmd/agent/README.md](cmd/agent/README.md).
+- **Checks** (`internal/checks`): TCP, Hikvision ISAPI with Digest auth (device info,
+  channel status, HDD, recording search), ONVIF, RTSP via ffprobe, and frozen video
+  via ffmpeg. Unsupported, authentication and configuration problems report
+  `NOT_SUPPORTED` or `UNKNOWN`, never a fault and never healthy.
+- **Web** (`web`): React + TypeScript + Vite + Tailwind, shadcn-style components,
+  tabs and dialogs.
+- **Delivery**:
+  - Docker Compose, with profiles for a TLS proxy and encrypted backups.
+  - An Inno Setup template and GitHub Actions CI/release workflows.
+  - Docs in [DEPLOYMENT](docs/DEPLOYMENT.md), [SECURITY](docs/SECURITY.md) and
+    [BACKUP_RESTORE](docs/BACKUP_RESTORE.md).
+
+## Quick start (development, Linux/macOS/WSL)
+Prerequisites: Go 1.24+, Node 22, Docker Compose, and optionally ffprobe/ffmpeg.
+
+1. Copy `.env.example` to `.env` (`chmod 600 .env`). Set `POSTGRES_PASSWORD`
+   (`openssl rand -hex 32`), `PLATFORM_ADMIN_EMAIL` and `PLATFORM_ADMIN_PASSWORD`.
+2. Start the stack and create the platform admin. After this, remove the password
+   from `.env`; it must be changed at first login.
+   ```bash
+   docker compose up --build -d db migrate cloud web
    ```
-   PowerShell 7 required for this command; alternatively use an OS password generator. Fill POSTGRES_PASSWORD, VENUS_AGENT_TOKEN and VENUS_VIEWER_TOKEN. Add test recipient info only when you intend real alerts.
-2. Run `docker compose --profile setup run --rm bootstrap` (provisions DB identities). Then `docker compose up --build -d cloud web`.
-3. Open http://127.0.0.1:3000 and enter the viewer token from .env. API is exposed only on loopback.
-4. In a new terminal, `go mod tidy` (also generates go.sum), then `go run ./cmd/simulator`.
-5. Copy agent.example.json to agent.local.json or run `python scripts/generate-sim-config.py --cameras 64` (refuses overwrite).
-6. PowerShell: `$env:VENUS_AGENT_TOKEN = Read-Host "Agent token"`; then `go run ./cmd/agent -config agent.local.json`. In bash: `read -rs VENUS_AGENT_TOKEN; export VENUS_AGENT_TOKEN; go run ./cmd/agent -config agent.local.json`.
-7. Wait for initial health transitions. Stop the simulator; observe failures after thresholds and one NVR connectivity incident, with child notifications deferred. Restart to see recovery. Simulator has no video stream and all logical cameras share one listener, so this is not a real 64-camera performance benchmark.
-8. Stop agent with Ctrl+C. `docker compose down` retains the database. **Do not add -v** unless you deliberately intend to destroy development data.
+   ```bash
+   docker compose --profile setup run --rm bootstrap-admin
+   ```
+3. Open http://127.0.0.1:3000 and sign in as the platform admin. Under
+   **Companies → Create company**, create a customer. Its admin gets a one-time
+   temporary password.
+4. Sign in as that company admin and change the password. Under **Sites**, create a
+   site, then choose **Enroll agent** to get a single-use code.
+5. Run the simulator, store its ISAPI credential in the local vault, then enroll and
+   run the agent:
+   ```bash
+   VENUS_SIM_PASSWORD=$(openssl rand -hex 12) go run ./cmd/simulator
+   ```
+   In a second terminal, store the same password under the reference `sim-nvr`
+   (it is read from stdin):
+   ```bash
+   go run ./cmd/discover vault -vault vault.json -set sim-nvr -user admin
+   ```
+   Then copy `agent.example.json` to `agent.local.json`. Point its devices at the
+   `simulator-hikvision` / `simulator-hikvision-camera` profiles with
+   `"credential_ref": "sim-nvr"`, and run:
+   ```bash
+   go run ./cmd/agent enroll -config agent.local.json -code <CODE>
+   ```
+   ```bash
+   go run ./cmd/agent -config agent.local.json
+   ```
+6. Inject faults, for example
+   `curl -X POST 'http://127.0.0.1:8082/control?channel=2&recording=off'`
+   (see `cmd/simulator`). You can also stop the simulator (NVR outage) or the agent
+   (site unreachable), and watch incidents open, confirm, recover and resolve.
+
+The simulator proves the pipeline works, **not** hardware compatibility. All logical
+devices share one process and there is no video stream.
 
 ### Real devices
-Edit authorized device IP addresses and relevant profiles in agent.local.json. The example uses a mock. For Hikvision use hikvision-nvr or hikvision-camera and adjust TCP port (typically chosen based on the installation, not guaranteed). TCP availability does NOT prove video or recording health. Enable RTSP only for an authorized, credential-free test stream; never weaken real camera authentication to use this starter. FFprobe is separate and must be installed on PATH or set to an absolute path in config. Tested manufacturer models: none.
+Use the `hikvision-nvr` / `hikvision-camera` profiles. Their ISAPI recording, HDD and
+channel checks are **disabled** until a model/firmware passes UAT
+(`scripts/validate_starter.py` enforces this). Store credentials with
+`discover vault`. Never put credentials in `agent.local.json`, and never weaken
+camera authentication. Tested manufacturer models: **none**.
 
-### Multiple sites
-Run bootstrap again with the same company ID and viewer token, a distinct site ID, unique globally scoped agent ID and a fresh high-entropy agent token. For a second company, use distinct company, viewer, site/agent identities. Provisioning runs only in CLI/Compose setup, not through a public endpoint. Configure each agent independently. Do not reuse agent IDs after wiping SQLite; its sequence numbers are tied to its identity. Re-provision with a fresh agent ID and retire prior records via a controlled migration (retirement UI pending).
+### Windows agent
+Cross-build with:
+```bash
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o bin/venus-agent.exe ./cmd/agent
+```
+The service commands are `venus-agent enroll`, then `venus-agent install-service`
+(elevated). See [cmd/agent/README.md](cmd/agent/README.md) and
+[installer/README.md](installer/README.md).
 
-### Windows
-Build from Windows or use the CI artifact: `go build -o bin/venus-agent.exe ./cmd/agent`. Compile installer/VenusGuard.iss using Inno Setup 6 after the binary exists. Install, edit C:\ProgramData\VenusGuard\agent.local.json, then run configure-service.ps1 from install directory as Administrator; enter the agent token interactively. This registers the service under LocalService, sets ACLs and recovery policy. The installer is a template and has not been compiled or tested. For Windows FFprobe use a trusted separate installation. Uninstall preserves local data deliberately.
-
-### Deployment
-Compose binds API/web to localhost intentionally. Use a reverse proxy with HTTPS in front of web, infrastructure authentication/rate limiting, protected secrets, backups and firewall rules before exposing it. HTTPS cloud URL required except loopback. PostgreSQL TLS is off only within the development Compose network. No RLS, mTLS, login/RBAC or production secret vault yet; tenant scoping is server-side token-derived SQL filtering. API and token provisioning are intended for trusted development operators. Do not use this starter as sole security monitoring or a substitute for real CCTV maintenance.
-
-## Repository
-- cmd/cloud: API, bootstrap and background jobs.
-- cmd/agent: Windows service / console agent.
-- cmd/simulator: TCP/HTTP device simulator.
-- internal/model, checks, monitor: metadata validation, adapters, bounded scheduling, threshold state.
-- internal/edge/001.sql: embedded SQLite migration, durable sequence outbox.
-- internal/cloud/001.sql: embedded PostgreSQL migration, tenant filtering, ingest, heartbeat, incidents.
-- internal/notify: SMTP STARTTLS + generic HTTPS SMS adapter.
-- metadata/profiles.json: monitoring intervals, timeouts, thresholds and capability switches.
-- web: React dashboard using real API reads (no fake production data).
-- installer: Windows installer and separate service configuration.
-- docs: architecture, compatibility, seven-day plan, validation and API contract.
-- CLAUDE.md / AGENTS.md: implementation guardrails.
+Known gap: `installer/configure-service.ps1` still follows the v0.1 token-file and
+`sc.exe` flow, and has not been aligned with `enroll` / `install-service`. Neither
+the installer nor the service has been run on Windows.
 
 ## Test and build
-`go mod tidy && go test ./...`, `go vet ./...`, `cd web && npm install && npm run build`. Set VENUS_TEST_DATABASE_URL to an isolated PostgreSQL test DB for tenant and replay test; test creates records. Commit generated go.sum and package-lock.json after first dependency resolution; lockfiles are absent in this starter due to unavailable toolchain/dependency installation. CI runs the build and tests on future pushes, including Windows cross-build; it has not run yet.
+```bash
+gofmt -l . && go vet ./... && go test -race ./...
+```
+```bash
+VENUS_TEST_DATABASE_URL=postgres://...isolated_test_db go test -race ./internal/cloud
+```
+The second command runs the tenant isolation, RLS, lifecycle and subscription tests.
+It writes to the database, so never point it at real data.
+```bash
+cd web && npm ci && npm run lint && npx vitest run && npm run build
+```
+```bash
+python3 scripts/validate_starter.py
+```
+
+## Repository
+| Path | Contents |
+|---|---|
+| `cmd/cloud`, `internal/cloud` | API, workers, migrations (`internal/cloud/migrations`) |
+| `cmd/agent`, `internal/edge`, `internal/monitor`, `internal/update`, `internal/service` | Site agent |
+| `internal/checks`, `cmd/discover`, `cmd/simulator` | Device adapters, discovery/vault CLI, Hikvision simulator |
+| `internal/meta`, `metadata/profiles.json` | Validated, versioned metadata (permissions, policies, packages, check profiles) |
+| `internal/notify`, `internal/vault` | SMTP/SMS senders; local credential vault |
+| `web` | Dashboard and admin portal |
+| `installer`, `deploy`, `compose.yaml`, `.github` | Packaging, deployment, CI/CD |
+| `docs` | Architecture, API contract, compatibility, security, test plan, release gates |

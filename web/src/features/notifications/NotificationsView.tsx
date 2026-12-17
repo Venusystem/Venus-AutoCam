@@ -221,7 +221,7 @@ function History() {
                 {list.map((n) => (
                   <TR key={n.id}>
                     <TD className="whitespace-nowrap text-xs" title={formatDateTime(n.created_at)}>{formatRelative(n.created_at)}</TD>
-                    <TD className="tabular-nums">#{n.incident_id}</TD>
+                    <TD className="tabular-nums">{n.incident_id ? `#${n.incident_id}` : "—"}</TD>
                     <TD>{humanize(n.event)}</TD>
                     <TD><ChannelBadge channel={n.channel} /></TD>
                     <TD className="max-w-48 truncate text-sm" title={n.address}>{n.address}</TD>

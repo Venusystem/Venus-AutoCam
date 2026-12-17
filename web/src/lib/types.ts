@@ -185,7 +185,7 @@ export type RecipientCreate = {
 
 export type Notification = {
   id: number;
-  incident_id: number;
+  incident_id: number | null; // null for digests and account notices
   event: string;
   channel: string;
   address: string;

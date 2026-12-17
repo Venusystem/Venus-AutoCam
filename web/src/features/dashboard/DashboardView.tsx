@@ -171,7 +171,7 @@ export function DashboardView() {
               <li key={n.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm">
                 <Badge tone="neutral">{n.channel}</Badge>
                 <span className="min-w-0 flex-1 truncate">
-                  {humanize(n.event)} · incident #{n.incident_id} → <span className="text-muted-foreground">{n.address}</span>
+                  {humanize(n.event)}{n.incident_id ? ` · incident #${n.incident_id}` : ''} → <span className="text-muted-foreground">{n.address}</span>
                 </span>
                 <Badge tone={n.delivered_at ? 'good' : n.status === 'failed' ? 'bad' : 'neutral'}>{humanize(n.status)}</Badge>
                 <span className="text-xs text-muted-foreground" title={formatDateTime(n.created_at)}>

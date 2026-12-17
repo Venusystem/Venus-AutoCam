@@ -161,3 +161,60 @@ func TestNewAdapterWiresVaultDevicesAndTLS(t *testing.T) {
 		t.Fatalf("default vault path %s", VaultPath(c))
 	}
 }
+
+// One NVR outage must not look like disk and channel faults: while the NVR's
+// own connectivity is FAIL, FAILs from its other (ISAPI) checks are UNKNOWN.
+func TestOwnConnectivityFailMakesOtherDirectChecksUnknown(t *testing.T) {
+	ctx := context.Background()
+	c, p := parentFixture()
+	p[0].Checks = append(p[0].Checks,
+		model.Check{ID: "disk-health", Type: "hikvision-disk-health", Interval: 1, Timeout: 1, Failures: 1, Recoveries: 1, Enabled: true},
+		model.Check{ID: "channel-health", Type: "hikvision-channel-status", Interval: 1, Timeout: 1, Failures: 1, Recoveries: 1, Enabled: true})
+	store := openMem(t)
+	a, e := newAgent(ctx, c, p, Options{Credentials: StaticCredentials("t"), Runner: noRunner{}}, store)
+	if e != nil {
+		t.Fatal(e)
+	}
+	fail := func(dev, check string) monitor.Outcome {
+		return a.gateParent(monitor.Outcome{Task: taskFor(c, p, dev, check), Result: model.Result{Status: model.Fail, Detail: "Device unreachable"}})
+	}
+	// Connectivity healthy: a disk FAIL is a real fault.
+	if e := a.consume(monitor.Outcome{Task: taskFor(c, p, "nvr-01", "connectivity"), Result: model.Result{Status: model.Pass}, At: time.Now()}); e != nil {
+		t.Fatal(e)
+	}
+	if o := fail("nvr-01", "disk-health"); o.Result.Status != model.Fail {
+		t.Fatalf("disk FAIL with NVR reachable must stay FAIL, got %+v", o.Result)
+	}
+	if e := a.consume(monitor.Outcome{Task: taskFor(c, p, "nvr-01", "connectivity"), Result: model.Result{Status: model.Fail}, At: time.Now()}); e != nil {
+		t.Fatal(e)
+	}
+	for _, id := range []string{"disk-health", "channel-health"} {
+		if o := fail("nvr-01", id); o.Result.Status != model.Unknown || o.Result.Detail != SelfUnreachableDetail {
+			t.Errorf("%s: want UNKNOWN %q, got %+v", id, SelfUnreachableDetail, o.Result)
+		}
+	}
+	if o := fail("nvr-01", "connectivity"); o.Result.Status != model.Fail {
+		t.Fatal("the connectivity check itself must keep its FAIL")
+	}
+	// Camera down, NVR up: the NVR's view of the camera's channel still counts.
+	if e := a.consume(monitor.Outcome{Task: taskFor(c, p, "nvr-01", "connectivity"), Result: model.Result{Status: model.Pass}, At: time.Now()}); e != nil {
+		t.Fatal(e)
+	}
+	if e := a.consume(monitor.Outcome{Task: taskFor(c, p, "cam-01", "connectivity"), Result: model.Result{Status: model.Fail}, At: time.Now()}); e != nil {
+		t.Fatal(e)
+	}
+	if o := fail("cam-01", "channel"); o.Result.Status != model.Fail {
+		t.Fatalf("via-NVR channel FAIL must stay FAIL when only the camera is down, got %+v", o.Result)
+	}
+	if o := fail("cam-01", "video"); o.Result.Status != model.Unknown {
+		t.Fatalf("direct RTSP FAIL on an unreachable camera must be UNKNOWN, got %+v", o.Result)
+	}
+	// Restart restores the state.
+	b, e := newAgent(ctx, c, p, Options{Credentials: StaticCredentials("t"), Runner: noRunner{}}, store)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if o := b.gateParent(monitor.Outcome{Task: taskFor(c, p, "cam-01", "video"), Result: model.Result{Status: model.Fail}}); o.Result.Status != model.Unknown {
+		t.Fatal("own-connectivity FAIL state not restored after restart")
+	}
+}
