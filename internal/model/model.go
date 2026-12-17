@@ -32,7 +32,25 @@ type Check struct {
 	Port       int    `json:"port,omitempty"`
 	Path       string `json:"path,omitempty"`
 	Enabled    bool   `json:"enabled"`
+	// ViaParent marks a check that is answered by the camera's parent NVR
+	// rather than the camera itself. Check types in viaParentTypes are
+	// always treated as routed via the parent.
+	ViaParent bool `json:"via_parent,omitempty"`
 }
+
+// viaParentTypes are check types whose answer comes from the parent NVR
+// (channel status, recording search, video-loss), not the camera's own address.
+var viaParentTypes = map[string]bool{
+	CheckHikChannel: true,
+	CheckRecording:  true,
+	CheckVideoLoss:  true,
+}
+
+// RoutesViaParent reports whether the check depends on the parent NVR being reachable.
+func (c Check) RoutesViaParent() bool {
+	return c.ViaParent || viaParentTypes[c.Type]
+}
+
 type Profile struct {
 	ID           string  `json:"id"`
 	Manufacturer string  `json:"manufacturer"`
@@ -44,6 +62,48 @@ type Config struct {
 	Database     string   `json:"database"`
 	FFprobe      string   `json:"ffprobe"`
 	Devices      []Device `json:"devices"`
+
+	// Lanes sizes the scheduler's bounded worker pools. Zero means default.
+	Lanes Lanes `json:"lanes,omitempty"`
+	// OutboxMaxRows caps the local event buffer; above it, superseded
+	// UNKNOWN/PASS transitions are compacted away. Zero means 200000.
+	OutboxMaxRows int `json:"outbox_max_rows,omitempty"`
+	// TokenPath is where the protected agent token is stored. Empty means
+	// next to the database (DPAPI-protected on Windows, 0600 file elsewhere).
+	TokenPath string `json:"token_path,omitempty"`
+	// ParentCheckID names the NVR check whose FAIL state marks cameras'
+	// via-NVR checks UNKNOWN. Empty means "connectivity".
+	ParentCheckID string `json:"parent_check_id,omitempty"`
+	// UpdatePublicKey is a base64 ed25519 key used only when no key was
+	// compiled into the binary.
+	UpdatePublicKey string `json:"update_public_key,omitempty"`
+	// UpdateCheckMinutes is the update poll interval. Zero means 360; negative disables.
+	UpdateCheckMinutes int `json:"update_check_minutes,omitempty"`
+	// VaultPath is the local device credential vault (internal/vault).
+	// Empty means vault.json next to the database.
+	VaultPath string `json:"vault_path,omitempty"`
+	// FFmpeg is the ffmpeg binary used by frozen-video checks.
+	FFmpeg string `json:"ffmpeg,omitempty"`
+	// DeviceTLS sets per-device HTTPS trust (keyed by device ID); a device
+	// listed here is contacted over HTTPS.
+	DeviceTLS map[string]DeviceTLS `json:"device_tls,omitempty"`
+	// LogFile enables a size-capped rotating log file. LogMaxBytes defaults to 10 MiB.
+	LogFile     string `json:"log_file,omitempty"`
+	LogMaxBytes int64  `json:"log_max_bytes,omitempty"`
+}
+
+// DeviceTLS is a device's HTTPS trust policy: a CA bundle and/or a
+// SHA-256 pin of the leaf certificate.
+type DeviceTLS struct {
+	CAFile    string `json:"ca_file,omitempty"`
+	PinSHA256 string `json:"pin_sha256,omitempty"`
+}
+
+// Lanes is the number of concurrent workers per scheduler lane.
+type Lanes struct {
+	TCP   int `json:"tcp,omitempty"`
+	API   int `json:"api,omitempty"`
+	Video int `json:"video,omitempty"`
 }
 type Result struct {
 	Status string
@@ -139,6 +199,12 @@ func Validate(c Config, profiles []Profile) error {
 	}
 	if c.Database == "" || c.CloudURL == "" {
 		return errors.New("database and cloud_url required")
+	}
+	if c.Lanes.TCP < 0 || c.Lanes.API < 0 || c.Lanes.Video < 0 {
+		return errors.New("lane sizes must not be negative")
+	}
+	if c.OutboxMaxRows < 0 || c.LogMaxBytes < 0 {
+		return errors.New("outbox_max_rows and log_max_bytes must not be negative")
 	}
 	return nil
 }

@@ -31,3 +31,30 @@ func TestUnsupportedIsNotHealthy(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestRoutesViaParent(t *testing.T) {
+	cases := []struct {
+		check Check
+		want  bool
+	}{
+		{Check{Type: "tcp"}, false},
+		{Check{Type: "rtsp"}, false},
+		{Check{Type: "onvif"}, false},
+		{Check{Type: "hikvision-channel-status"}, true},
+		{Check{Type: "recording-search"}, true},
+		{Check{Type: "video-loss"}, true},
+		{Check{Type: "custom", ViaParent: true}, true},
+	}
+	for _, c := range cases {
+		if got := c.check.RoutesViaParent(); got != c.want {
+			t.Errorf("%s: got %v want %v", c.check.Type, got, c.want)
+		}
+	}
+}
+
+func TestValidateRejectsNegativeLanes(t *testing.T) {
+	c := Config{CloudURL: "https://x", Database: "x.db", Lanes: Lanes{TCP: -1}}
+	if Validate(c, nil) == nil {
+		t.Fatal("expected error")
+	}
+}

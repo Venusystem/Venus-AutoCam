@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert len({d['id'] for d in cfg['devices']})==65
     assert all(d['profile'] in {p['id'] for p in profiles} for d in cfg['devices'])
     conn=sqlite3.connect(Path(temp)/'edge.db')
-    schema=(root/'internal/edge/001.sql').read_text()
+    schema=(root/'internal/edge/migrations/001_initial.sql').read_text()
     conn.executescript(schema);conn.executescript(schema)
     conn.execute("INSERT INTO outbox(payload) VALUES ('{}')")
     seq=conn.execute('SELECT seq FROM outbox').fetchone()[0]
