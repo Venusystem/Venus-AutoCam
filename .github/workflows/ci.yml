@@ -1,8 +1,47 @@
-name: Starter checks
-on: [push, pull_request]
+# Venus Guard CI.
+#
+# Runs on every push / pull request and is also called by release.yml
+# (workflow_call) so that a release is built by exactly the same jobs.
+#
+# Third-party actions are pinned to full commit SHAs (tag in the comment).
+# Update them deliberately, e.g. with Dependabot (.github/dependabot.yml).
+name: CI
+
+on:
+  push:
+    branches: [main, master, "release/**"]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: "Release version without leading v (e.g. 1.2.3)"
+        type: string
+        required: true
+
+# Least privilege by default; jobs that need more request it explicitly.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ inputs.version || 'dev' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Build and test with a supported Go release. go.mod's `go` line is the
+  # minimum language version, not the toolchain we ship with.
+  GO_VERSION: "1.27.x"
+  STATICCHECK_VERSION: "2026.2.2"
+  GOVULNCHECK_VERSION: "v1.11.0"
+  NODE_VERSION: "22"
+  # Version stamped into binaries and the installer. Non-release builds use 0.0.0-dev.<run>.
+  VG_VERSION: ${{ inputs.version || format('0.0.0-dev.{0}', github.run_number) }}
+
 jobs:
   go:
+    name: Go (lint, vet, race tests, coverage)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16
@@ -10,32 +49,251 @@ jobs:
           POSTGRES_PASSWORD: test-only
           POSTGRES_DB: venus_test
         ports: ["5432:5432"]
-        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 15
+        options: >-
+          --health-cmd "pg_isready -U postgres -d venus_test"
+          --health-interval 5s --health-timeout 3s --health-retries 20
     env:
       VENUS_TEST_DATABASE_URL: postgres://postgres:test-only@localhost:5432/venus_test?sslmode=disable
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: '1.23.x'
-          cache: false
-      - run: go mod tidy
-      - run: go test -race ./...
-      - run: go vet ./...
-      - run: mkdir -p bin && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o bin/venus-agent.exe ./cmd/agent
-      - uses: actions/upload-artifact@v4
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          name: windows-agent
-          path: bin/venus-agent.exe
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: go.sum
+      - name: go mod verify
+        run: go mod verify
+      - name: go.mod / go.sum are tidy
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum || { echo "::error::go.mod/go.sum not tidy; run 'go mod tidy' and commit"; exit 1; }
+      - name: gofmt
+        run: |
+          mapfile -t files < <(git ls-files '*.go')
+          unformatted="$(gofmt -l "${files[@]}")"
+          if [ -n "$unformatted" ]; then
+            echo "::error::gofmt needed on:"; echo "$unformatted"
+            mapfile -t bad <<< "$unformatted"; gofmt -d "${bad[@]}"; exit 1
+          fi
+      - name: go vet
+        run: go vet ./...
+      - name: staticcheck
+        run: go run "honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION}" ./...
+      - name: govulncheck
+        run: go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
+      - name: go test -race (with PostgreSQL integration tests)
+        run: go test -race -count=1 -covermode=atomic -coverprofile=coverage.out ./...
+      - name: Coverage summary
+        if: always()
+        run: |
+          if [ -f coverage.out ]; then go tool cover -func=coverage.out | tail -n 1 | tee -a "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: go-coverage
+          path: coverage.out
+          if-no-files-found: ignore
+          retention-days: 14
+
+  windows:
+    name: Windows (tests + venus-agent.exe)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: go.sum
+      - name: go test (Windows; DPAPI / service code paths)
+        shell: pwsh
+        run: go test -count=1 ./...
+      - name: Build venus-agent.exe
+        shell: pwsh
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          New-Item -ItemType Directory -Force bin | Out-Null
+          # -X is ignored by the linker if main.version does not exist.
+          go build -trimpath -ldflags "-s -w -X main.version=$env:VG_VERSION" -o bin/venus-agent.exe ./cmd/agent
+          (Get-FileHash bin/venus-agent.exe -Algorithm SHA256).Hash.ToLower() + "  venus-agent.exe" | Out-File -Encoding ascii bin/venus-agent.exe.sha256
+          Get-Content bin/venus-agent.exe.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: venus-agent-exe
+          path: |
+            bin/venus-agent.exe
+            bin/venus-agent.exe.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  installer:
+    name: Windows installer (Inno Setup, optional code signing)
+    runs-on: windows-latest
+    needs: windows
+    timeout-minutes: 30
+    env:
+      # Secrets cannot be used directly in `if:`; map them to env and test for emptiness.
+      SIGNING_CERT_PFX_BASE64: ${{ secrets.SIGNING_CERT_PFX_BASE64 }}
+      SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+      TIMESTAMP_URL: http://timestamp.digicert.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: venus-agent-exe
+          path: bin
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed" }
+      - name: PSScriptAnalyzer (installer scripts)
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force -ErrorAction Stop
+          $r = Invoke-ScriptAnalyzer -Path installer -Recurse -Severity Warning,Error
+          $r | Format-Table -AutoSize RuleName, Severity, ScriptName, Line, Message
+          if ($r | Where-Object Severity -eq 'Error') { throw "PSScriptAnalyzer errors" }
+      - name: Import code-signing certificate
+        id: cert
+        if: env.SIGNING_CERT_PFX_BASE64 != '' && env.SIGNING_CERT_PASSWORD != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_CERT_PFX_BASE64))
+          $pw = ConvertTo-SecureString $env:SIGNING_CERT_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $pw
+          Remove-Item $pfx -Force
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+          "thumbprint=$($cert.Thumbprint)" >> $env:GITHUB_OUTPUT
+          "signtool=$($signtool.FullName)" >> $env:GITHUB_OUTPUT
+      - name: Sign venus-agent.exe
+        if: steps.cert.outcome == 'success'
+        shell: pwsh
+        run: |
+          & "${{ steps.cert.outputs.signtool }}" sign /sha1 "${{ steps.cert.outputs.thumbprint }}" /fd sha256 /tr $env:TIMESTAMP_URL /td sha256 /d "Venus Guard Agent" bin\venus-agent.exe
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed" }
+          & "${{ steps.cert.outputs.signtool }}" verify /pa /v bin\venus-agent.exe
+          if ($LASTEXITCODE -ne 0) { throw "signature verification failed" }
+      - name: Compile installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          $isccArgs = @("/DAppVersion=$env:VG_VERSION")
+          if ("${{ steps.cert.outcome }}" -eq "success") {
+            # Inno signs the setup and the uninstaller with this command.
+            # Inno expands $f to the file and $q to a double quote, so no literal quotes are needed here.
+            $cmd = '$q' + "${{ steps.cert.outputs.signtool }}" + '$q sign /sha1 ${{ steps.cert.outputs.thumbprint }} /fd sha256 /tr ' + $env:TIMESTAMP_URL + ' /td sha256 /d $qVenus Guard Setup$q $f'
+            $isccArgs += "/DSIGN"
+            $isccArgs += "/Svenussign=$cmd"
+          }
+          & $iscc @isccArgs installer\VenusGuard.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+      - name: Label artifacts (SIGNED / UNSIGNED)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $setup = Get-ChildItem installer\output\VenusGuardSetup*.exe | Select-Object -First 1
+          if ("${{ steps.cert.outcome }}" -eq "success") {
+            Copy-Item $setup.FullName "dist\VenusGuardSetup-$env:VG_VERSION.exe"
+            Copy-Item bin\venus-agent.exe "dist\venus-agent-$env:VG_VERSION.exe"
+            "SIGNED with certificate thumbprint ${{ steps.cert.outputs.thumbprint }}" | Out-File -Encoding ascii dist\SIGNING-STATUS.txt
+          } else {
+            Copy-Item $setup.FullName "dist\VenusGuardSetup-$env:VG_VERSION-UNSIGNED.exe"
+            Copy-Item bin\venus-agent.exe "dist\venus-agent-$env:VG_VERSION-UNSIGNED.exe"
+            "UNSIGNED: SIGNING_CERT_PFX_BASE64 / SIGNING_CERT_PASSWORD secrets not configured. NOT FOR CUSTOMER DISTRIBUTION." | Out-File -Encoding ascii dist\SIGNING-STATUS.txt
+            echo "::warning title=Unsigned build::Installer and agent are UNSIGNED (no code-signing secrets). Not for customer distribution."
+            "### :warning: Windows artifacts are UNSIGNED" >> $env:GITHUB_STEP_SUMMARY
+          }
+          Get-ChildItem dist\*.exe | ForEach-Object { (Get-FileHash $_ -Algorithm SHA256).Hash.ToLower() + "  " + $_.Name } | Out-File -Encoding ascii dist\SHA256SUMS-windows.txt
+          Get-Content dist\SIGNING-STATUS.txt, dist\SHA256SUMS-windows.txt
+      - name: Remove signing certificate
+        if: always() && steps.cert.outcome == 'success'
+        shell: pwsh
+        run: Remove-Item "Cert:\CurrentUser\My\${{ steps.cert.outputs.thumbprint }}" -Force
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
   web:
+    name: Web (lint + build)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: '22'
-      - run: npm install
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint --if-present
+      - run: npm test --if-present
       - run: npm run build
+      - name: npm audit (production deps, high+)
+        run: npm audit --omit=dev --audit-level=high
+
+  docker:
+    name: Docker images (cloud, web, backup) + compose config
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate compose file (all profiles)
+        env:
+          POSTGRES_PASSWORD: ci-placeholder
+          VG_DOMAIN: guard.example.com
+          ACME_EMAIL: ops@example.com
+        run: docker compose --profile proxy --profile backup --profile setup config --quiet
+      - name: Build cloud image
+        run: docker build --build-arg VERSION="$VG_VERSION" -t venusguard/cloud:ci .
+      - name: Build web image
+        run: docker build -t venusguard/web:ci web
+      - name: Build backup image
+        run: docker build -f deploy/backup/Dockerfile -t venusguard/backup:ci .
+
+  scripts:
+    name: Scripts (shellcheck, backup/restore test, signmanifest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: go.sum
+      - name: Install PostgreSQL 16 client/server, shellcheck, age
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common shellcheck age
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-16
+      - name: shellcheck
+        run: shellcheck scripts/*.sh deploy/backup/*.sh
+      - name: Backup/restore round-trip test
+        run: PG_BIN=/usr/lib/postgresql/16/bin bash scripts/test-backup-restore.sh
+      - name: signmanifest tests
+        run: go test -count=1 ./scripts/signmanifest
+      - name: soak harness self-test
+        run: python3 scripts/soak/soak.py --self-test
