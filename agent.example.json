@@ -3,6 +3,18 @@
   "profiles_file": "metadata/profiles.json",
   "database": "edge.db",
   "ffprobe": "ffprobe",
+  "lanes": {
+    "tcp": 32,
+    "api": 8,
+    "video": 4
+  },
+  "outbox_max_rows": 200000,
+  "parent_check_id": "connectivity",
+  "update_public_key": "",
+  "update_check_minutes": 360,
+  "log_file": "logs/agent.log",
+  "log_max_bytes": 10485760,
+  "vault_path": "",
   "devices": [
     {
       "id": "nvr-01",
