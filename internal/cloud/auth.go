@@ -219,9 +219,7 @@ func (s *Server) tenant(perm string, h handlerFunc) http.HandlerFunc {
 		if ses.SupportGrant.Valid {
 			s.platformAudit(r.Context(), ses.Company, ses, "support.view", r.URL.Path, map[string]any{"grant": ses.SupportGrant.Int64})
 		}
-		if err = h(w, r, ses); err != nil {
-			failErr(w, err)
-		}
+		run(w, func(w http.ResponseWriter) error { return h(w, r, ses) })
 	}
 }
 
@@ -248,9 +246,7 @@ func (s *Server) admin(h handlerFunc) http.HandlerFunc {
 		if r.Method == http.MethodGet {
 			s.platformAudit(r.Context(), "", ses, "admin.view", r.URL.Path, nil)
 		}
-		if err = h(w, r, ses); err != nil {
-			failErr(w, err)
-		}
+		run(w, func(w http.ResponseWriter) error { return h(w, r, ses) })
 	}
 }
 
@@ -289,6 +285,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decode(w, r, &req); err != nil {
 		failErr(w, err)
+		return
+	}
+	if !csrfOK(r) {
+		fail(w, 403, "forbidden", "Missing CSRF header")
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(req.Email))

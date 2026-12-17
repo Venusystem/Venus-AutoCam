@@ -142,3 +142,46 @@ func securityHeaders(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// bufferedWriter holds a handler's response until the handler (and therefore
+// its transaction commit) has succeeded, so a failed commit can never be
+// reported to the client as success.
+type bufferedWriter struct {
+	w      http.ResponseWriter
+	status int
+	body   []byte
+}
+
+func (b *bufferedWriter) Header() http.Header { return b.w.Header() }
+
+func (b *bufferedWriter) WriteHeader(status int) {
+	if b.status == 0 {
+		b.status = status
+	}
+}
+
+func (b *bufferedWriter) Write(p []byte) (int, error) {
+	if b.status == 0 {
+		b.status = http.StatusOK
+	}
+	b.body = append(b.body, p...)
+	return len(p), nil
+}
+
+// run executes h with a buffered response; on error the buffered output is
+// discarded and the error is rendered instead.
+func run(w http.ResponseWriter, h func(http.ResponseWriter) error) {
+	buf := &bufferedWriter{w: w}
+	if err := h(buf); err != nil {
+		for _, k := range []string{"Content-Disposition", "Content-Type"} {
+			w.Header().Del(k)
+		}
+		failErr(w, err)
+		return
+	}
+	if buf.status == 0 {
+		buf.status = http.StatusOK
+	}
+	w.WriteHeader(buf.status)
+	w.Write(buf.body)
+}

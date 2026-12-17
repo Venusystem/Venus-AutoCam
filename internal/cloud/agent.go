@@ -58,9 +58,7 @@ func (s *Server) agentHandler(h func(http.ResponseWriter, *http.Request, *agentI
 			fail(w, 429, "rate_limited", "Too many requests")
 			return
 		}
-		if err = h(w, r, a); err != nil {
-			failErr(w, err)
-		}
+		run(w, func(w http.ResponseWriter) error { return h(w, r, a) })
 	}
 }
 
