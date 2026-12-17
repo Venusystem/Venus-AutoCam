@@ -47,15 +47,20 @@ Required design *(backend)*:
 - Each request sets `venus.company_id` with `SET LOCAL` inside its transaction,
   from the authenticated session only. Platform-admin aggregate queries use a
   separate, audited code path.
-- Integration tests assert that company A cannot read or modify any of company
-  B's rows through every route, including with a manipulated `company_id` in
-  bodies/queries and with a stale session after membership removal.
+- Integration tests (`internal/cloud/platform_test.go`) assert that company A
+  cannot read company B markers through every company GET route and every report,
+  that every mutation against company B objects fails, and that an unfiltered
+  query or cross-tenant insert inside a tenant transaction is blocked by RLS.
+  Stale-session-after-membership-removal is handled in code (membership is
+  re-checked on every request) but has no dedicated test yet.
 
-Deployment note: the Compose `POSTGRES_USER` (`venus`) is a superuser and
-bypasses RLS. Production must create a separate non-superuser application role
-for `DATABASE_URL` once the backend supports split migration/app credentials;
-until then RLS is not an effective second line of defence. Tracked as release
-gate G-SEC-2.
+Deployment note: tenant request transactions run `SET LOCAL ROLE venus_tenant`
+(NOBYPASSRLS), so RLS applies to them even when `DATABASE_URL` connects as the
+Compose superuser `venus` (verified by `TestRowLevelSecurityBlocksUnfilteredQueries`).
+Platform-scope paths (auth lookups, workers, admin API) intentionally run as the
+connecting role. A superuser application connection is still excessive privilege:
+production should use a non-superuser owner role for the API and keep the
+superuser for migrations only. Tracked as release gate G-SEC-2.
 
 ## 4. Secrets
 
