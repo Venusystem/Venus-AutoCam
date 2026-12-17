@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hddList version="1.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<hdd version="1.0">
+<id>1</id>
+<hddName>hdd1</hddName>
+<hddPath></hddPath>
+<hddType>SATA</hddType>
+<status>unformatted</status>
+<capacity>3815447</capacity>
+<freeSpace>0</freeSpace>
+<property>RW</property>
+</hdd>
+<hdd version="1.0">
+<id>2</id>
+<hddName>hdd2</hddName>
+<hddType>SATA</hddType>
+<status>formating</status>
+<capacity>3815447</capacity>
+<freeSpace>1048576</freeSpace>
+<property>RW</property>
+</hdd>
+</hddList>

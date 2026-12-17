@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CMSearchResult version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<searchID>C8A4E7B1-0000-0000-0000-000000000001</searchID>
+<responseStatus>true</responseStatus>
+<responseStatusStrg>OK</responseStatusStrg>
+<numOfMatches>2</numOfMatches>
+<matchList>
+<searchMatchItem>
+<sourceID>{0000000000-0000-0000-0000-000000000000}</sourceID>
+<trackID>101</trackID>
+<timeSpan>
+<startTime>2026-01-10T09:00:00Z</startTime>
+<endTime>2026-01-10T09:40:12Z</endTime>
+</timeSpan>
+<mediaSegmentDescriptor>
+<contentType>video</contentType>
+<codecType>H.264-BP</codecType>
+<playbackURI>rtsp://192.0.2.10/Streaming/tracks/101/?starttime=20260110T090000Z&amp;endtime=20260110T094012Z</playbackURI>
+</mediaSegmentDescriptor>
+<metadataMatches>
+<metadataDescriptor>recordType.meta.hikvision.com/timing</metadataDescriptor>
+</metadataMatches>
+</searchMatchItem>
+<searchMatchItem>
+<trackID>101</trackID>
+<timeSpan>
+<startTime>2026-01-10T09:40:12Z</startTime>
+<endTime>2026-01-10T09:58:30Z</endTime>
+</timeSpan>
+</searchMatchItem>
+</matchList>
+</CMSearchResult>

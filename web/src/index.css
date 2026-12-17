@@ -1,0 +1,121 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --background: #ffffff;
+  --foreground: #0b1220;
+  --card: #ffffff;
+  --card-foreground: #0b1220;
+  --popover: #ffffff;
+  --popover-foreground: #0b1220;
+  --muted: #f1f4f8;
+  --muted-foreground: #5b6474;
+  --accent: #eef2f7;
+  --accent-foreground: #0b1220;
+  --border: #dfe4ec;
+  --input: #cfd6e1;
+  --ring: var(--brand, #1d4ed8);
+  --primary: var(--brand, #1d4ed8);
+  --primary-foreground: var(--brand-foreground, #ffffff);
+  --destructive: #b91c1c;
+  --destructive-foreground: #ffffff;
+  /* status inks (text-safe on background) */
+  --good: #15803d;
+  --bad: #b91c1c;
+  --warn: #a16207;
+  --info: #1d4ed8;
+  --unknown: #5b6474;
+  --chart-1: var(--brand, #2563eb);
+  --radius: 0.6rem;
+}
+
+.dark {
+  --background: #0b0f17;
+  --foreground: #e6eaf2;
+  --card: #111723;
+  --card-foreground: #e6eaf2;
+  --popover: #111723;
+  --popover-foreground: #e6eaf2;
+  --muted: #1a2130;
+  --muted-foreground: #98a2b3;
+  --accent: #1e2636;
+  --accent-foreground: #e6eaf2;
+  --border: #253045;
+  --input: #2d3a52;
+  --destructive: #ef4444;
+  --good: #4ade80;
+  --bad: #f87171;
+  --warn: #facc15;
+  --info: #60a5fa;
+  --unknown: #a3adbd;
+  --chart-1: var(--brand, #60a5fa);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-good: var(--good);
+  --color-bad: var(--bad);
+  --color-warn: var(--warn);
+  --color-info: var(--info);
+  --color-unknown: var(--unknown);
+  --color-chart-1: var(--chart-1);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* Hatched fill marks "not verified" states so they never read as faults (also works without color). */
+.hatch {
+  background-image: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, currentColor 18%, transparent) 4px 6px);
+}
+
+@keyframes vg-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes vg-slide-in-right { from { transform: translateX(100%); } to { transform: translateX(0); } }
+@keyframes vg-slide-in-left { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+@keyframes vg-zoom { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: no-preference) {
+  .anim-in { animation: vg-in 150ms ease-out; }
+  .anim-right { animation: vg-slide-in-right 200ms ease-out; }
+  .anim-left { animation: vg-slide-in-left 200ms ease-out; }
+  .anim-zoom { animation: vg-zoom 150ms ease-out; }
+}

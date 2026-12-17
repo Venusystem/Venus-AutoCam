@@ -1,0 +1,5 @@
+[
+  {"id": "starter", "name": "Starter", "limits": {"cameras": 64, "nvrs": 4, "sites": 1, "users": 5, "sms_monthly": 100, "min_interval_seconds": 60, "retention_days": 30, "reports": false, "features": []}},
+  {"id": "professional", "name": "Professional", "limits": {"cameras": 512, "nvrs": 32, "sites": 10, "users": 25, "sms_monthly": 1000, "min_interval_seconds": 15, "retention_days": 180, "reports": true, "features": ["recording-verification", "escalation"]}},
+  {"id": "enterprise", "name": "Enterprise", "limits": {"cameras": 10000, "nvrs": 500, "sites": 500, "users": 500, "sms_monthly": 20000, "min_interval_seconds": 10, "retention_days": 730, "reports": true, "features": ["recording-verification", "escalation", "frozen-video", "branding", "subdomain"]}}
+]
