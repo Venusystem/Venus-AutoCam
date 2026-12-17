@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CMSearchResult version="1.0" xmlns="http://www.isapi.org/ver20/XMLSchema">
+<searchID>{812F04E0-4089-11A3-9A0C-0305E82C2906}</searchID>
+<responseStatus>true</responseStatus>
+<responseStatusStrg>OK</responseStatusStrg>
+<numOfMatches>1</numOfMatches>
+<matchList>
+<matchElement>
+<trackID>301</trackID>
+<timeSpan>
+<startTime>2026-01-10T09:50:00Z</startTime>
+<endTime>2026-01-10T09:55:00Z</endTime>
+</timeSpan>
+</matchElement>
+</matchList>
+</CMSearchResult>
