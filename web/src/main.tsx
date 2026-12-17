@@ -1,31 +1,29 @@
-import React,{useEffect,useMemo,useState} from 'react';
-import {createRoot} from 'react-dom/client';
-import './style.css';
-type Check={site:string;agent:string;device_id:string;name:string;kind:string;parent_id:string;check_id:string;status:string;detail:string;at:string};
-type Site={id:string;agent:string;reachable:boolean;last_seen:string};
-type Incident={id:number;site_id:string;device_id:string;check_id:string;name:string;started_at:string;resolved_at:string|null};
-type Data={sites:Site[];checks:Check[];incidents:Incident[]};
-type Device={key:string;site:string;name:string;kind:string;status:string;checks:Check[]};
-const format=(s:string)=>new Date(s).toLocaleString();
-const statusLabel=(s:string)=>(({PASS:'Healthy',FAIL:'Fault',UNKNOWN:'Unknown',NOT_SUPPORTED:'Not supported',PARENT_UNAVAILABLE:'Parent unavailable'} as Record<string,string>)[s]??s);
-function App(){
- const [draft,setDraft]=useState(''),[token,setToken]=useState(''),[data,setData]=useState<Data|null>(null),[error,setError]=useState(''),[filter,setFilter]=useState(''),[site,setSite]=useState('all'),[tab,setTab]=useState('Overview'),[selected,setSelected]=useState<string|null>(null);
- useEffect(()=>{if(!token)return;let alive=true;let timer:number;let controller:AbortController|undefined;
- async function load(){controller=new AbortController();try{const r=await fetch('/v1/dashboard',{headers:{Authorization:'Bearer '+token},signal:controller.signal});if(!r.ok)throw new Error(r.status===401?'Invalid viewer token':'Cloud unavailable');const next:Data=await r.json();if(alive){setData(next);setError('')}}catch(e){if(alive)setError(e instanceof Error?e.message:'Request failed')}finally{if(alive)timer=window.setTimeout(load,10000)}}
- void load();return()=>{alive=false;clearTimeout(timer);controller?.abort()}},[token]);
- const devices=useMemo(()=>{const checks=data?.checks??[];const groups=new Map<string,Check[]>();for(const c of checks){const key=c.agent+'/'+c.device_id;const list=groups.get(key)??[];list.push(c);groups.set(key,list)}
- return Array.from(groups,([key,list]):Device=>{const first=list[0];const parent=groups.get(first.agent+'/'+first.parent_id);const status=parent?.some(c=>c.check_id==='connectivity'&&c.status==='FAIL')?'PARENT_UNAVAILABLE':list.some(c=>c.status==='FAIL')?'FAIL':list.every(c=>c.status==='PASS')?'PASS':'UNKNOWN';return {key,site:first.site,name:first.name,kind:first.kind,status,checks:list}})},[data]);
- const scoped=devices.filter(d=>site==='all'||d.site===site), cameras=scoped.filter(d=>d.kind==='camera');
- const visible=scoped.filter(d=>(d.name+' '+d.site+' '+statusLabel(d.status)).toLowerCase().includes(filter.toLowerCase()));
- const incidents=(data?.incidents??[]).filter(i=>site==='all'||i.site_id===site);
- const current=devices.find(d=>d.key===selected);
- if(!token)return <main className="login"><div className="brand">VENUS GUARD <span>ATOVA Technologies</span></div><h1>Infrastructure monitoring</h1><p>Connect with your company viewer token.</p><form onSubmit={e=>{e.preventDefault();setToken(draft.trim());setDraft('')}}><label htmlFor="token">Viewer token</label><input id="token" type="password" required value={draft} onChange={e=>setDraft(e.target.value)}/><button>Connect</button></form><small>Token is kept only in memory. Use HTTPS outside local development.</small></main>;
- return <div className="app"><aside><div className="brand">VENUS GUARD<span>ATOVA Technologies</span></div><nav>{['Overview','Devices','Incidents','Sites'].map(t=><button key={t} className={t===tab?'active':''} onClick={()=>setTab(t)}>{t}</button>)}</nav><button className="logout" onClick={()=>{setToken('');setData(null);setError('');setSelected(null)}}>Disconnect</button></aside><main><header><div><h1>{tab}</h1><p>{error?'Last successful view may be stale':data?'Live health • refreshes every 10 seconds':'Connecting to cloud…'}</p></div><select aria-label="Filter site" value={site} onChange={e=>setSite(e.target.value)}><option value="all">All sites</option>{Array.from(new Set(data?.sites.map(s=>s.id))).map(s=><option key={s}>{s}</option>)}</select></header>{error&&<div role="alert" className="error">{error}</div>}
- {tab==='Overview'&&<><section className="stats">{[['Monitored cameras',cameras.length],['Healthy',cameras.filter(d=>d.status==='PASS').length],['Faults',cameras.filter(d=>d.status==='FAIL').length],['Unverified',cameras.filter(d=>!['PASS','FAIL'].includes(d.status)).length],['Open incidents',incidents.filter(i=>!i.resolved_at).length]].map(([label,value])=><article key={label}><span>{label}</span><strong>{value}</strong></article>)}</section><h2>Site health</h2><section className="site-list">{(data?.sites??[]).filter(s=>site==='all'||s.id===site).map(s=><article key={s.agent}><b>{s.id}</b><span className={s.reachable?'good':'bad'}>{s.reachable?'Reachable':'Unreachable'}</span><small>Last heartbeat: {format(s.last_seen)}</small></article>)}</section></>}
- {(tab==='Overview'||tab==='Devices')&&<section className="table-panel"><div className="table-head"><h2>Devices</h2><input aria-label="Search devices" placeholder="Search devices..." value={filter} onChange={e=>setFilter(e.target.value)}/></div><div className="scroll"><table><thead><tr><th>Device</th><th>Site</th><th>Type</th><th>Status</th></tr></thead><tbody>{visible.map(d=><tr key={d.key}><td><button className="link" onClick={()=>setSelected(d.key)}>{d.name}</button></td><td>{d.site}</td><td>{d.kind.toUpperCase()}</td><td><span className={'status '+(d.status==='PASS'?'good':d.status==='FAIL'?'bad':'muted')}>{statusLabel(d.status)}</span></td></tr>)}</tbody></table>{!visible.length&&<p className="empty">No observed devices match.</p>}</div></section>}
- {(tab==='Overview'||tab==='Incidents')&&<section className="table-panel"><h2>Recent incidents</h2><div className="scroll"><table><thead><tr><th>Device</th><th>Check</th><th>Started</th><th>Status</th></tr></thead><tbody>{incidents.map(i=><tr key={i.id}><td>{i.name}</td><td>{i.check_id}</td><td>{format(i.started_at)}</td><td>{i.resolved_at?'Resolved':'Open'}</td></tr>)}</tbody></table>{!incidents.length&&<p className="empty">No incidents received.</p>}</div></section>}
- {tab==='Sites'&&<section className="site-list">{(data?.sites??[]).filter(s=>site==='all'||s.id===site).map(s=><article key={s.agent}><b>{s.id}</b><span className={s.reachable?'good':'bad'}>{s.reachable?'Reachable':'Unreachable'}</span><small>{s.agent} · {format(s.last_seen)}</small></article>)}</section>}
- {current&&<div className="overlay" onClick={()=>setSelected(null)}><section role="dialog" aria-modal="true" aria-label="Device health" onClick={e=>e.stopPropagation()}><header><h2>{current.name}</h2><button onClick={()=>setSelected(null)}>Close</button></header>{current.checks.map(c=><article key={c.check_id}><b>{c.check_id}: {statusLabel(c.status)}</b><p>{c.detail}</p><small>Last status transition: {format(c.at)}</small></article>)}</section></div>}
- </main></div>
-}
-createRoot(document.getElementById('root')!).render(<App/>);
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { isApiError } from '@/lib/api';
+import { initTheme } from '@/components/theme';
+import { App } from './App';
+import './index.css';
+
+initTheme();
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 10_000,
+      // Never retry client errors (401/403/404/422…); retry transient failures twice.
+      retry: (count, err) => !(isApiError(err) && err.status >= 400 && err.status < 500) && count < 2,
+      refetchOnWindowFocus: false,
+    },
+    mutations: { retry: false },
+  },
+});
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <QueryClientProvider client={queryClient}>
+      <App />
+    </QueryClientProvider>
+  </StrictMode>,
+);
