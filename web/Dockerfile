@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Venus Guard web UI: Vite build served by unprivileged nginx on :8080.
-FROM node:22-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
