@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "heartbeat_stale_seconds": 180,
+  "severity": {
+    "default": "minor",
+    "rules": [
+      {"check_id": "heartbeat", "severity": "critical"},
+      {"kind": "nvr", "check_id": "connectivity", "severity": "critical"},
+      {"check_id": "disk-health", "severity": "critical"},
+      {"check_id": "recording", "severity": "critical"},
+      {"kind": "camera", "check_id": "connectivity", "severity": "major"},
+      {"check_id": "channel-health", "severity": "major"},
+      {"check_id": "video", "severity": "major"},
+      {"check_id": "video-loss", "severity": "major"},
+      {"check_id": "frozen-video", "severity": "minor"}
+    ]
+  },
+  "confirm_after_seconds": {"critical": 30, "major": 60, "minor": 120, "info": 300},
+  "recovery_hold_seconds": 60,
+  "escalation": [
+    {"level": 2, "after_minutes": 15},
+    {"level": 3, "after_minutes": 60}
+  ],
+  "rate_limits": {"sms_per_hour": 60, "email_per_hour": 300},
+  "retention": {"audit_days": 730, "minimum_days": 7},
+  "templates": {
+    "opened": {"subject": "[{{severity}}] {{device}} – {{check}} fault at {{site}}", "body": "Venus Guard detected a {{severity}} fault.\nSite: {{site}}\nDevice: {{device}}\nCheck: {{check}}\nStarted: {{started}}\nIncident: #{{incident}}"},
+    "recovered": {"subject": "[RECOVERED] {{device}} – {{check}} at {{site}}", "body": "Recovered.\nSite: {{site}}\nDevice: {{device}}\nCheck: {{check}}\nStarted: {{started}}\nResolved: {{resolved}}\nDowntime: {{downtime}}\nIncident: #{{incident}}"},
+    "escalation": {"subject": "[ESCALATION L{{level}}] {{device}} – {{check}} at {{site}}", "body": "Unacknowledged {{severity}} incident #{{incident}} since {{started}}.\nSite: {{site}}\nDevice: {{device}}\nCheck: {{check}}"},
+    "digest": {"subject": "Venus Guard {{period}} health summary", "body": "{{summary}}"},
+    "account": {"subject": "Venus Guard account notice", "body": "{{summary}}"}
+  }
+}

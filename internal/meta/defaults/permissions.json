@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "permissions": [
+    {"id": "dashboard.view", "label": "View dashboard"},
+    {"id": "sites.view", "label": "View sites"},
+    {"id": "sites.manage", "label": "Manage sites"},
+    {"id": "agents.view", "label": "View monitoring agents"},
+    {"id": "agents.manage", "label": "Enroll and revoke agents"},
+    {"id": "devices.view", "label": "View devices"},
+    {"id": "incidents.view", "label": "View incidents"},
+    {"id": "incidents.manage", "label": "Acknowledge, assign and resolve incidents"},
+    {"id": "maintenance.view", "label": "View maintenance schedules"},
+    {"id": "maintenance.manage", "label": "Manage maintenance schedules"},
+    {"id": "notifications.view", "label": "View notification history"},
+    {"id": "notifications.manage", "label": "Manage recipients and escalation"},
+    {"id": "reports.view", "label": "View and export reports"},
+    {"id": "users.view", "label": "View users"},
+    {"id": "users.manage", "label": "Invite and manage users"},
+    {"id": "roles.manage", "label": "Manage roles"},
+    {"id": "audit.view", "label": "View audit log"},
+    {"id": "subscription.view", "label": "View subscription"},
+    {"id": "company.manage", "label": "Manage company settings and support access"}
+  ],
+  "roles": [
+    {"id": "company_admin", "name": "Company administrator", "permissions": ["*"]},
+    {"id": "operator", "name": "Operator", "permissions": ["dashboard.view", "sites.view", "agents.view", "devices.view", "incidents.view", "incidents.manage", "maintenance.view", "maintenance.manage", "notifications.view", "reports.view", "users.view"]},
+    {"id": "technician", "name": "Technician", "permissions": ["dashboard.view", "sites.view", "devices.view", "incidents.view", "incidents.manage", "maintenance.view"]},
+    {"id": "viewer", "name": "Viewer", "permissions": ["dashboard.view", "sites.view", "devices.view", "incidents.view", "reports.view"]}
+  ],
+  "menu": [
+    {"id": "dashboard", "label": "Dashboard", "icon": "layout-dashboard", "permission": "dashboard.view"},
+    {"id": "sites", "label": "Sites", "icon": "building-2", "permission": "sites.view"},
+    {"id": "devices", "label": "Devices", "icon": "cctv", "permission": "devices.view"},
+    {"id": "incidents", "label": "Incidents", "icon": "siren", "permission": "incidents.view"},
+    {"id": "maintenance", "label": "Maintenance", "icon": "wrench", "permission": "maintenance.view"},
+    {"id": "notifications", "label": "Notifications", "icon": "bell", "permission": "notifications.view"},
+    {"id": "reports", "label": "Reports", "icon": "file-bar-chart", "permission": "reports.view"},
+    {"id": "users", "label": "Users & roles", "icon": "users", "permission": "users.view"},
+    {"id": "subscription", "label": "Subscription", "icon": "credit-card", "permission": "subscription.view"},
+    {"id": "audit", "label": "Audit log", "icon": "scroll-text", "permission": "audit.view"},
+    {"id": "settings", "label": "Settings", "icon": "settings", "permission": "company.manage"}
+  ]
+}
