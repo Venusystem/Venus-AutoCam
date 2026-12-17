@@ -16,6 +16,11 @@ type Device struct {
 	Profile  string `json:"profile"`
 	Address  string `json:"address"`
 	RTSP     string `json:"rtsp,omitempty"`
+	// CredentialRef names an entry in the local credential vault (DPAPI on Windows).
+	// Credentials themselves never appear in config, events, logs or the cloud.
+	CredentialRef string `json:"credential_ref,omitempty"`
+	// Channel is the NVR channel number for cameras recorded by a parent NVR.
+	Channel int `json:"channel,omitempty"`
 }
 type Check struct {
 	ID         string `json:"id"`
