@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<InputProxyChannelList version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<InputProxyChannel>
+<id>1</id>
+<name>Entrance</name>
+<sourceInputPortDescriptor>
+<proxyProtocol>HIKVISION</proxyProtocol>
+<addressingFormatType>ipaddress</addressingFormatType>
+<ipAddress>192.0.2.11</ipAddress>
+<managePortNo>8000</managePortNo>
+</sourceInputPortDescriptor>
+</InputProxyChannel>
+<InputProxyChannel>
+<id>2</id>
+<name>Car park</name>
+<sourceInputPortDescriptor>
+<proxyProtocol>HIKVISION</proxyProtocol>
+<ipAddress>192.0.2.12</ipAddress>
+</sourceInputPortDescriptor>
+</InputProxyChannel>
+</InputProxyChannelList>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<DeviceInfo version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">
+<deviceName>IP CAMERA</deviceName>
+<deviceID>00000000-0000-0000-0000-000000000002</deviceID>
+<model>DS-2CD2043G2-I</model>
+<serialNumber>DS-2CD2043G2-I00000000AAWRX00000000</serialNumber>
+<macAddress>00:00:5e:00:53:02</macAddress>
+<firmwareVersion>V5.7.3</firmwareVersion>
+<firmwareReleasedDate>build 220112</firmwareReleasedDate>
+<deviceType>IPCamera</deviceType>
+</DeviceInfo>

@@ -1,121 +1,99 @@
+// Package checks runs one health check against one device and interprets the
+// outcome as PASS / FAIL / UNKNOWN / NOT_SUPPORTED.
+//
+// Rule: authentication failures, unsupported endpoints and misconfiguration are
+// UNKNOWN or NOT_SUPPORTED, never FAIL. Only genuine device faults or
+// unreachability are FAIL. Connectivity never implies recording health.
 package checks
 
 import (
 	"context"
-	"encoding/json"
-	"encoding/xml"
-	"fmt"
-	"github.com/Venusystem/venus-guard/internal/model"
-	"io"
 	"net"
-	"net/http"
-	"net/url"
-	"os/exec"
 	"strconv"
-	"strings"
+	"time"
+
+	"github.com/Venusystem/venus-guard/internal/checks/hikvision"
+	"github.com/Venusystem/venus-guard/internal/model"
 )
 
+// Runner probes a device for one check.
 type Runner interface {
 	Probe(context.Context, model.Device, model.Check) model.Result
 }
 
-// Manufacturer adapters separate capability discovery from health interpretation.
-type Hikvision interface {
-	DeviceInfo(context.Context, model.Device) model.Result
-	ChannelStatus(context.Context, model.Device) model.Result
-	StorageHealth(context.Context, model.Device) model.Result
-	RecordingHealth(context.Context, model.Device) model.Result
+// Adapter implements Runner for all supported check types. The zero value
+// works for credential-free checks; set the optional fields to enable
+// authenticated and parent-NVR checks.
+type Adapter struct {
+	// FFprobe / FFmpeg binaries; default to "ffprobe" / "ffmpeg" on PATH.
+	FFprobe string
+	FFmpeg  string
+	// Creds resolves model.Device.CredentialRef (typically VaultSource(store)).
+	Creds CredentialSource
+	// Devices resolves a camera's ParentID so channel/recording checks can
+	// query the parent NVR with the NVR's address and credential.
+	Devices DeviceDirectory
+	// TLS holds per-device HTTPS policy keyed by device ID. A device with a
+	// policy is contacted over HTTPS.
+	TLS map[string]hikvision.TLSPolicy
+	// Sessions caches per-device API clients so Digest nonces and the
+	// authentication-failure backoff persist across probes. Strongly
+	// recommended for the agent: without it every probe re-handshakes and a
+	// wrong password is retried on every interval.
+	Sessions *Sessions
+	// Now overrides the clock (tests).
+	Now func() time.Time
 }
-type ONVIF interface {
-	Discover(context.Context, string) ([]string, error)
-	Capabilities(context.Context, model.Device) model.Result
-}
-type Adapter struct{ FFprobe string }
 
 func result(s, d string) model.Result { return model.Result{Status: s, Detail: d} }
+
+func (a Adapter) now() time.Time {
+	if a.Now != nil {
+		return a.Now()
+	}
+	return time.Now()
+}
+
+// Probe runs check c against device d.
 func (a Adapter) Probe(ctx context.Context, d model.Device, c model.Check) model.Result {
 	switch c.Type {
-	case "tcp":
-		conn, e := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(d.Address, strconv.Itoa(c.Port)))
-		if e != nil {
-			return result(model.Fail, "TCP connection failed")
-		}
-		conn.Close()
-		return result(model.Pass, "TCP reachable")
-	case "isapi":
-		return a.isapi(ctx, d, c)
-	case "rtsp":
+	case model.CheckTCP:
+		return tcpProbe(ctx, d, c)
+	case model.CheckISAPI:
+		return a.deviceInfo(ctx, d, c)
+	case model.CheckHikChannel:
+		return a.channelStatus(ctx, d, c)
+	case model.CheckHikDisk:
+		return a.diskHealth(ctx, d, c)
+	case model.CheckRecording:
+		return a.recording(ctx, d, c)
+	case model.CheckVideoLoss:
+		return videoLoss()
+	case model.CheckRTSP:
 		return a.video(ctx, d)
+	case model.CheckFrozenVideo:
+		return a.frozen(ctx, d, c)
+	case model.CheckONVIF:
+		return a.onvifProbe(ctx, d, c)
 	default:
 		return result(model.Unsupported, "Adapter capability not implemented")
 	}
 }
 
-// Only unauthenticated device-info validation is provided. Real devices usually require Digest.
-func (a Adapter) isapi(ctx context.Context, d model.Device, c model.Check) model.Result {
-	port := c.Port
-	if port == 0 {
-		port = 80
+func tcpProbe(ctx context.Context, d model.Device, c model.Check) model.Result {
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(d.Address, strconv.Itoa(c.Port)))
+	if err != nil {
+		return result(model.Fail, "TCP connection failed")
 	}
-	u := url.URL{Scheme: "http", Host: net.JoinHostPort(d.Address, strconv.Itoa(port)), Path: c.Path}
-	req, e := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if e != nil {
-		return result(model.Unknown, "Invalid ISAPI config")
-	}
-	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, e := client.Do(req)
-	if e != nil {
-		return result(model.Fail, "ISAPI unreachable")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == 401 || resp.StatusCode == 403 {
-		return result(model.Unknown, "Authentication required; Digest adapter pending")
-	}
-	if resp.StatusCode == 404 || resp.StatusCode == 501 {
-		return result(model.Unsupported, "Endpoint unavailable")
-	}
-	if resp.StatusCode != 200 {
-		return result(model.Unknown, fmt.Sprintf("ISAPI HTTP %d", resp.StatusCode))
-	}
-	var info struct {
-		XMLName xml.Name
-		Model   string `xml:"model"`
-	}
-	if xml.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&info) != nil || info.XMLName.Local != "DeviceInfo" || info.Model == "" {
-		return result(model.Unknown, "Unexpected device-info response")
-	}
-	return result(model.Pass, "Device info received")
+	conn.Close()
+	return result(model.Pass, "TCP reachable")
 }
-func (a Adapter) video(ctx context.Context, d model.Device) model.Result {
-	u, e := url.Parse(d.RTSP)
-	if e != nil || u.Scheme != "rtsp" || u.Host == "" || u.User != nil {
-		return result(model.Unknown, "Configure credential-free RTSP URL; secure authenticated probe pending")
-	}
-	binary := a.FFprobe
-	if binary == "" {
-		binary = "ffprobe"
-	}
-	if _, e := exec.LookPath(binary); e != nil {
-		return result(model.Unknown, "FFprobe not installed")
-	}
-	// Bounded by scheduler deadline; frames must be decoded, not merely advertised.
-	cmd := exec.CommandContext(ctx, binary, "-v", "error", "-rtsp_transport", "tcp", "-read_intervals", "%+3", "-select_streams", "v:0", "-show_frames", "-show_entries", "frame=media_type", "-of", "json", u.String())
-	b, e := cmd.Output()
-	if e != nil {
-		return result(model.Fail, "Video probe failed or timed out")
-	}
-	var frames struct {
-		Frames []struct {
-			MediaType string `json:"media_type"`
-		} `json:"frames"`
-	}
-	if json.Unmarshal(b, &frames) != nil {
-		return result(model.Unknown, "Invalid FFprobe output")
-	}
-	for _, f := range frames.Frames {
-		if strings.EqualFold(f.MediaType, "video") {
-			return result(model.Pass, "Decoded video frame")
-		}
-	}
-	return result(model.Fail, "No decoded video frame")
+
+// videoLoss: Hikvision exposes video loss as an alarm event (alertStream /
+// event triggers), not as a documented pollable status resource that we could
+// verify. Subscribing to the continuous alert stream conflicts with the
+// "no continuous ingestion" rule, so the check is explicitly not supported.
+// Channel status (NVR) and frozen-video cover the observable failure modes.
+func videoLoss() model.Result {
+	return result(model.Unsupported, "Video-loss status polling not supported; use channel status or frozen-video")
 }
