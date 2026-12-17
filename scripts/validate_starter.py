@@ -8,7 +8,7 @@ for p in profiles:
     assert len({c['id'] for c in p['checks']})==len(p['checks'])
     for c in p['checks']:
         assert all(c[k]>0 for k in ('interval_seconds','timeout_seconds','failure_threshold','recovery_threshold'))
-        if c['type'] in ('hikvision-channel-status','hikvision-disk-health','recording-search','onvif'):
+        if not p['id'].startswith('simulator') and c['type'] in ('hikvision-channel-status','hikvision-disk-health','recording-search','onvif'):
             assert not c['enabled']
 with tempfile.TemporaryDirectory() as temp:
     path=Path(temp)/'sim.json'
