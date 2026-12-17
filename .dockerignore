@@ -1,8 +1,23 @@
+# Keep build contexts small and free of secrets.
 .git
+.github
+.claude
 .env
+.env.*
+!.env.example
 *.db*
 *.exe
+*.log
+*.pfx
+*.key
+*.pem
+*.dump
+*.dump.*
 bin
+dist
+backups
+coverage.out
+agent.local.json
 web/node_modules
 web/dist
-agent.local.json
+installer/output

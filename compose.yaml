@@ -1,47 +1,219 @@
+# Venus Guard — production-like Compose stack.
+#
+#   cp .env.example .env   # fill in secrets
+#   docker compose run --rm migrate                         # schema migrations (also runs automatically)
+#   docker compose --profile setup run --rm bootstrap-admin # create the ATOVA super admin once
+#   docker compose up -d                                    # db, migrate, cloud, web
+#   docker compose --profile proxy up -d                    # + Caddy with automatic HTTPS
+#   docker compose --profile backup up -d                   # + nightly pg_dump backups
+#
+# By default web/cloud are published on 127.0.0.1 only (development and
+# "own reverse proxy" deployments). The `proxy` profile publishes 80/443.
+# The database never publishes a port.
+name: venusguard
+
+# Images are tagged ${VG_REGISTRY}/venus-guard-*:${VG_VERSION}. The default
+# registry "localhost" never resolves to Docker Hub, so a missing local image is
+# built from source instead of being pulled from an unrelated public repository.
+# For releases set VG_REGISTRY=ghcr.io/<owner> and VG_VERSION=<x.y.z>.
+x-cloud-build: &cloud-build
+  context: .
+  args: {VERSION: "${VG_VERSION:-0.0.0-dev}"}
+
+x-cloud-env: &cloud-env
+  DATABASE_URL: postgres://venus:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/venusguard?sslmode=disable
+  LISTEN_ADDR: 0.0.0.0:8080
+  PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://127.0.0.1:3000}
+  COOKIE_SECURE: ${COOKIE_SECURE:-false}
+  SMTP_ADDRESS: ${SMTP_ADDRESS:-}
+  SMTP_USERNAME: ${SMTP_USERNAME:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM: ${SMTP_FROM:-}
+  SMS_URL: ${SMS_URL:-}
+  SMS_TOKEN: ${SMS_TOKEN:-}
+  SMS_COST_MICROS: ${SMS_COST_MICROS:-0}
+  UPDATE_SIGNING_PUBLIC_KEY: ${UPDATE_SIGNING_PUBLIC_KEY:-}
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=16m"]
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options: {max-size: "20m", max-file: "5"}
+
 services:
   db:
-    image: postgres:16
+    image: postgres:16-bookworm
+    restart: unless-stopped
     environment:
       POSTGRES_DB: venusguard
       POSTGRES_USER: venus
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set database password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --data-checksums"
     volumes:
       - postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL","pg_isready -U venus -d venusguard"]
+      test: ["CMD-SHELL", "pg_isready -U venus -d venusguard"]
       interval: 5s
       timeout: 3s
-      retries: 15
+      retries: 20
+      start_period: 10s
+    shm_size: 256m
+    networks: [backend]
+    # No `ports:` on purpose. Use `docker compose exec db psql -U venus venusguard`.
+    <<: *logging
+
+  # One-shot schema migration. cloud starts only after it exits 0.
+  migrate:
+    build: *cloud-build
+    image: ${VG_REGISTRY:-localhost}/venus-guard-cloud:${VG_VERSION:-dev}
+    command: ["-migrate-only"]
+    restart: "no"
+    depends_on:
+      db: {condition: service_healthy}
+    environment: *cloud-env
+    networks: [backend]
+    <<: [*hardening, *logging]
+
   cloud:
-    build: .
+    build: *cloud-build
+    image: ${VG_REGISTRY:-localhost}/venus-guard-cloud:${VG_VERSION:-dev}
+    restart: unless-stopped
     depends_on:
-      db:
-        condition: service_healthy
-    environment:
-      LISTEN_ADDR: 0.0.0.0:8080
-      DATABASE_URL: postgres://venus:${POSTGRES_PASSWORD}@db:5432/venusguard?sslmode=disable
-      SMTP_ADDRESS: ${SMTP_ADDRESS:-}
-      SMTP_USERNAME: ${SMTP_USERNAME:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      SMTP_FROM: ${SMTP_FROM:-}
-      SMS_URL: ${SMS_URL:-}
-      SMS_TOKEN: ${SMS_TOKEN:-}
+      db: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    environment: *cloud-env
+    # backend: database. egress: SMTP / SMS providers.
+    networks: [backend, frontend, egress]
     ports:
-      - "127.0.0.1:8080:8080"
-  bootstrap:
-    build: .
-    profiles: ["setup"]
-    depends_on:
-      db:
-        condition: service_healthy
-    env_file: .env
-    environment:
-      DATABASE_URL: postgres://venus:${POSTGRES_PASSWORD}@db:5432/venusguard?sslmode=disable
-    command: ["-bootstrap"]
+      - "127.0.0.1:${CLOUD_PORT:-8080}:8080"
+    <<: [*hardening, *logging]
+
   web:
     build: ./web
-    depends_on: [cloud]
+    image: ${VG_REGISTRY:-localhost}/venus-guard-web:${VG_VERSION:-dev}
+    restart: unless-stopped
+    depends_on:
+      cloud: {condition: service_started}
+    networks: [frontend]
     ports:
-      - "127.0.0.1:3000:80"
+      - "127.0.0.1:${WEB_PORT:-3000}:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=32m"]
+    <<: *logging
+
+  # Create the ATOVA platform super admin once:
+  #   docker compose --profile setup run --rm bootstrap-admin
+  # Then remove PLATFORM_ADMIN_PASSWORD from .env; the admin must change it at first login.
+  bootstrap-admin:
+    build: *cloud-build
+    image: ${VG_REGISTRY:-localhost}/venus-guard-cloud:${VG_VERSION:-dev}
+    profiles: ["setup"]
+    command: ["-bootstrap-admin"]
+    restart: "no"
+    depends_on:
+      db: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    environment:
+      <<: *cloud-env
+      PLATFORM_ADMIN_EMAIL: ${PLATFORM_ADMIN_EMAIL:-}
+      PLATFORM_ADMIN_PASSWORD: ${PLATFORM_ADMIN_PASSWORD:-}
+    networks: [backend]
+    <<: [*hardening, *logging]
+
+  # Legacy v0.1 demo company/site/agent provisioning (development only).
+  bootstrap:
+    build: *cloud-build
+    image: ${VG_REGISTRY:-localhost}/venus-guard-cloud:${VG_VERSION:-dev}
+    profiles: ["setup"]
+    command: ["-bootstrap"]
+    restart: "no"
+    depends_on:
+      db: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    environment:
+      <<: *cloud-env
+      COMPANY_ID: ${COMPANY_ID:-}
+      SITE_ID: ${SITE_ID:-}
+      AGENT_ID: ${AGENT_ID:-}
+      VENUS_AGENT_TOKEN: ${VENUS_AGENT_TOKEN:-}
+      VENUS_VIEWER_TOKEN: ${VENUS_VIEWER_TOKEN:-}
+      ALERT_EMAIL: ${ALERT_EMAIL:-}
+      ALERT_PHONE: ${ALERT_PHONE:-}
+    networks: [backend]
+    <<: [*hardening, *logging]
+
+  # TLS edge: automatic HTTPS (Let's Encrypt / ZeroSSL) for VG_DOMAIN.
+  # Wildcard company subdomains need a DNS-challenge build; see deploy/Caddyfile.
+  proxy:
+    image: caddy:2.11-alpine
+    profiles: ["proxy"]
+    restart: unless-stopped
+    depends_on:
+      web: {condition: service_started}
+    environment:
+      # Both required for this profile; Caddy refuses to start with an empty site address.
+      VG_DOMAIN: ${VG_DOMAIN:-}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    ports:
+      - "${PROXY_BIND:-0.0.0.0}:80:80"
+      - "${PROXY_BIND:-0.0.0.0}:443:443"
+      - "${PROXY_BIND:-0.0.0.0}:443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [frontend, egress]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    <<: *logging
+
+  # Nightly logical backups (pg_dump custom format) with retention and
+  # optional age/gpg encryption. See docs/BACKUP_RESTORE.md.
+  backup:
+    build:
+      context: .
+      dockerfile: deploy/backup/Dockerfile
+    image: ${VG_REGISTRY:-localhost}/venus-guard-backup:${VG_VERSION:-dev}
+    profiles: ["backup"]
+    restart: unless-stopped
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: venus
+      PGDATABASE: venusguard
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      BACKUP_DIR: /backups
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-2}
+      BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:-}
+      BACKUP_GPG_RECIPIENT: ${BACKUP_GPG_RECIPIENT:-}
+      BACKUP_GPG_PUBLIC_KEY_FILE: ${BACKUP_GPG_PUBLIC_KEY_FILE:-}
+      BACKUP_GLOBALS: ${BACKUP_GLOBALS:-1}
+    volumes:
+      - ${BACKUP_HOST_DIR:-./backups}:/backups
+      # Public encryption keys only (age recipients file / gpg public key). Never private keys.
+      - ./deploy/backup/keys:/keys:ro
+    networks: [backend]
+    <<: *logging
+
+networks:
+  # Database network: no route to the Internet.
+  backend:
+    internal: true
+  frontend: {}
+  egress: {}
+
 volumes:
   postgres:
+  caddy_data:
+  caddy_config:
