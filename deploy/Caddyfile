@@ -1,0 +1,55 @@
+# Venus Guard TLS edge (compose profile `proxy`).
+#
+# Required env: VG_DOMAIN (e.g. guard.example.com), ACME_EMAIL.
+# DNS: A/AAAA record for VG_DOMAIN -> this host; ports 80 and 443 reachable
+# from the Internet for the HTTP-01 / TLS-ALPN-01 challenge.
+{
+	email {$ACME_EMAIL}
+}
+
+(venus_common) {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	# web (nginx) adds CSP and the other security headers and proxies /v1 to cloud.
+	# Caddy is the edge: it overwrites any client-supplied X-Forwarded-For/Proto.
+	reverse_proxy web:8080 {
+		health_uri /nginx-health
+		health_interval 15s
+	}
+	log {
+		output stdout
+		format json
+	}
+}
+
+{$VG_DOMAIN} {
+	import venus_common
+}
+
+# ---------------------------------------------------------------------------
+# Per-company subdomains (acme.guard.example.com) — OPTIONAL.
+#
+# 1. DNS: wildcard record *.guard.example.com -> this host.
+# 2. A wildcard certificate requires the ACME DNS-01 challenge, which needs a
+#    Caddy build with your DNS provider module, e.g.:
+#       FROM caddy:2.11-builder AS b
+#       RUN xcaddy build --with github.com/caddy-dns/cloudflare
+#       FROM caddy:2.11-alpine
+#       COPY --from=b /usr/bin/caddy /usr/bin/caddy
+#    and a scoped API token (CF_API_TOKEN) passed as an environment variable.
+# 3. Uncomment:
+#
+# *.{$VG_DOMAIN} {
+# 	tls {
+# 		dns cloudflare {env.CF_API_TOKEN}
+# 	}
+# 	import venus_common
+# }
+#
+# Do NOT use `on_demand_tls` without an `ask` endpoint that only approves known
+# company slugs: otherwise anyone can make the server request certificates for
+# arbitrary names and exhaust ACME rate limits.
+# ---------------------------------------------------------------------------
