@@ -1,0 +1,3 @@
+# Venus Guard implementation brief
+Read AGENTS.md, README.md, docs/ARCHITECTURE.md, docs/COMPATIBILITY.md and docs/SEVEN_DAY_PLAN.md.
+Use the six workstreams in the plan. Begin by resolving Go and npm dependencies, committing lockfiles, formatting Go and running CI. Implement missing capability items in small tested changes. Obtain actual authorized Hikvision models/firmware before claiming support. Test real failure and recovery events, monitor worker limits, protect tenant data and local credentials. Do not enable a disabled profile until the adapter and model have passed UAT. Keep the React dashboard simple, using tabs and dialogs. Report readiness with evidence, and do not ship production until all gates are met.

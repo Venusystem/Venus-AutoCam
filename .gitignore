@@ -1,0 +1,8 @@
+.env
+*.db*
+*.exe
+bin/
+node_modules/
+dist/
+agent.local.json
+*.log

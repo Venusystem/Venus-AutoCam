@@ -1,0 +1,23 @@
+{
+  "cloud_url": "http://127.0.0.1:8080",
+  "profiles_file": "metadata/profiles.json",
+  "database": "edge.db",
+  "ffprobe": "ffprobe",
+  "devices": [
+    {
+      "id": "nvr-01",
+      "name": "Main NVR",
+      "kind": "nvr",
+      "profile": "simulator",
+      "address": "127.0.0.1"
+    },
+    {
+      "id": "cam-01",
+      "name": "Main entrance",
+      "kind": "camera",
+      "parent_id": "nvr-01",
+      "profile": "simulator",
+      "address": "127.0.0.1"
+    }
+  ]
+}

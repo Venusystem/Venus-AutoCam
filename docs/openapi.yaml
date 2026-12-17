@@ -1,0 +1,57 @@
+openapi: 3.0.3
+info:
+  title: Venus Guard starter API
+  version: 0.1.0
+paths:
+  /healthz:
+    get:
+      responses:
+        '200': {description: Ready}
+        '503': {description: Database unavailable}
+  /v1/agent/heartbeat:
+    post:
+      security: [{agentToken: []}]
+      responses:
+        '200': {description: Heartbeat accepted}
+        '401': {description: Invalid token}
+  /v1/agent/events:
+    post:
+      security: [{agentToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              minItems: 1
+              maxItems: 100
+              items: {$ref: '#/components/schemas/Event'}
+      responses:
+        '200': {description: Batch committed or duplicates acknowledged}
+        '400': {description: Invalid payload}
+        '401': {description: Invalid token}
+        '500': {description: Transaction failed}
+  /v1/dashboard:
+    get:
+      security: [{viewerToken: []}]
+      responses:
+        '200': {description: Company-scoped sites, check states and incidents}
+        '401': {description: Invalid token}
+components:
+  securitySchemes:
+    agentToken: {type: http, scheme: bearer}
+    viewerToken: {type: http, scheme: bearer}
+  schemas:
+    Event:
+      type: object
+      required: [seq, device_id, name, kind, check_id, status, detail, at]
+      properties:
+        seq: {type: integer, format: int64, minimum: 1}
+        device_id: {type: string}
+        name: {type: string}
+        kind: {type: string, enum: [camera, nvr]}
+        parent_id: {type: string}
+        check_id: {type: string}
+        status: {type: string, enum: [PASS, FAIL, UNKNOWN, NOT_SUPPORTED]}
+        detail: {type: string}
+        at: {type: string, format: date-time}

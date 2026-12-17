@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS companies(id text PRIMARY KEY,name text NOT NULL,viewer_hash text UNIQUE NOT NULL);
+CREATE TABLE IF NOT EXISTS sites(company_id text REFERENCES companies(id),id text NOT NULL,name text NOT NULL,PRIMARY KEY(company_id,id));
+CREATE TABLE IF NOT EXISTS agents(id text PRIMARY KEY,company_id text NOT NULL,site_id text NOT NULL,token_hash text UNIQUE NOT NULL,last_seen timestamptz NOT NULL DEFAULT now(),FOREIGN KEY(company_id,site_id) REFERENCES sites(company_id,id));
+CREATE TABLE IF NOT EXISTS inbox(agent_id text REFERENCES agents(id),seq bigint NOT NULL,PRIMARY KEY(agent_id,seq));
+CREATE TABLE IF NOT EXISTS device_health(agent_id text REFERENCES agents(id),device_id text NOT NULL,name text NOT NULL,kind text NOT NULL,parent_id text NOT NULL DEFAULT '',check_id text NOT NULL,status text NOT NULL,detail text NOT NULL,observed_at timestamptz NOT NULL,seq bigint NOT NULL,PRIMARY KEY(agent_id,device_id,check_id));
+CREATE TABLE IF NOT EXISTS incidents(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,agent_id text REFERENCES agents(id),device_id text NOT NULL,check_id text NOT NULL,name text NOT NULL,started_at timestamptz NOT NULL,resolved_at timestamptz);
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_incident ON incidents(agent_id,device_id,check_id) WHERE resolved_at IS NULL;
+CREATE TABLE IF NOT EXISTS recipients(company_id text REFERENCES companies(id),channel text NOT NULL,address text NOT NULL,PRIMARY KEY(company_id,channel,address));
+CREATE TABLE IF NOT EXISTS notifications(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,incident_id bigint REFERENCES incidents(id),event text NOT NULL,channel text NOT NULL,address text NOT NULL,available_at timestamptz NOT NULL DEFAULT now(),attempts int NOT NULL DEFAULT 0,status text NOT NULL DEFAULT 'pending',UNIQUE(incident_id,event,channel,address));
+CREATE INDEX IF NOT EXISTS notifications_due ON notifications(available_at) WHERE status='pending';

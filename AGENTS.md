@@ -1,0 +1,11 @@
+# ATOVA Technologies Ltd — Venus Guard
+- Metadata-driven device profiles; never hardcode manufacturer policy in scheduling logic.
+- Separate protocol transport, response interpretation, monitoring, incident and delivery code.
+- No camera credentials or stream URLs in cloud events, logs, test data or source control.
+- Treat unsupported/auth/config issues as unknown/not-supported; never claim recording is healthy from TCP.
+- Keep agent identification and event sequence stable; use atomic SQLite outbox and idempotent cloud ingestion.
+- Enforce company scope from authenticated identities; add isolation tests for every new route.
+- Keep bounded workers, per-check deadlines, staggered schedules; no continuous video ingestion.
+- Preserve data on installer/uninstaller; do not disable TLS checks or camera authentication.
+- Work on assigned folders; coordinate shared models. Run gofmt, go test -race, go vet, frontend build and relevant integration tests. Report actual commands, outcomes, and missing validation.
+- Update docs/COMPATIBILITY.md whenever capabilities change; never mark hardware support based solely on mocks.

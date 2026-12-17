@@ -1,0 +1,118 @@
+[
+  {
+    "id": "hikvision-nvr",
+    "manufacturer": "Hikvision",
+    "checks": [
+      {
+        "id": "connectivity",
+        "type": "tcp",
+        "port": 80,
+        "interval_seconds": 15,
+        "timeout_seconds": 3,
+        "failure_threshold": 3,
+        "recovery_threshold": 2,
+        "enabled": true
+      },
+      {
+        "id": "device-info",
+        "type": "isapi",
+        "path": "/ISAPI/System/deviceInfo",
+        "interval_seconds": 60,
+        "timeout_seconds": 5,
+        "failure_threshold": 3,
+        "recovery_threshold": 2,
+        "enabled": false
+      },
+      {
+        "id": "channel-health",
+        "type": "hikvision-channel-status",
+        "path": "/ISAPI/ContentMgmt/InputProxy/channels/status",
+        "interval_seconds": 30,
+        "timeout_seconds": 5,
+        "failure_threshold": 3,
+        "recovery_threshold": 2,
+        "enabled": false
+      },
+      {
+        "id": "disk-health",
+        "type": "hikvision-disk-health",
+        "path": "/ISAPI/ContentMgmt/Storage/hdd",
+        "interval_seconds": 300,
+        "timeout_seconds": 5,
+        "failure_threshold": 3,
+        "recovery_threshold": 2,
+        "enabled": false
+      },
+      {
+        "id": "recording",
+        "type": "recording-search",
+        "interval_seconds": 300,
+        "timeout_seconds": 5,
+        "failure_threshold": 3,
+        "recovery_threshold": 2,
+        "enabled": false
+      }
+    ]
+  },
+  {
+    "id": "hikvision-camera",
+    "manufacturer": "Hikvision",
+    "checks": [
+      {
+        "id": "connectivity",
+        "type": "tcp",
+        "port": 80,
+        "interval_seconds": 30,
+        "timeout_seconds": 3,
+        "failure_threshold": 3,
+        "recovery_threshold": 2,
+        "enabled": true
+      },
+      {
+        "id": "video",
+        "type": "rtsp",
+        "interval_seconds": 120,
+        "timeout_seconds": 12,
+        "failure_threshold": 3,
+        "recovery_threshold": 2,
+        "enabled": false
+      },
+      {
+        "id": "onvif",
+        "type": "onvif",
+        "interval_seconds": 300,
+        "timeout_seconds": 5,
+        "failure_threshold": 3,
+        "recovery_threshold": 2,
+        "enabled": false
+      }
+    ]
+  },
+  {
+    "id": "simulator",
+    "manufacturer": "Simulator",
+    "checks": [
+      {
+        "id": "connectivity",
+        "type": "tcp",
+        "port": 8081,
+        "interval_seconds": 5,
+        "timeout_seconds": 2,
+        "failure_threshold": 2,
+        "recovery_threshold": 2,
+        "enabled": true
+      },
+      {
+        "id": "device-info",
+        "type": "isapi",
+        "port": 8081,
+        "path": "/ISAPI/System/deviceInfo",
+        "interval_seconds": 10,
+        "timeout_seconds": 3,
+        "failure_threshold": 2,
+        "recovery_threshold": 2,
+        "enabled": true
+      }
+    ]
+  }
+]

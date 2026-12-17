@@ -1,0 +1,47 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: venusguard
+      POSTGRES_USER: venus
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set database password}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U venus -d venusguard"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+  cloud:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      LISTEN_ADDR: 0.0.0.0:8080
+      DATABASE_URL: postgres://venus:${POSTGRES_PASSWORD}@db:5432/venusguard?sslmode=disable
+      SMTP_ADDRESS: ${SMTP_ADDRESS:-}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMS_URL: ${SMS_URL:-}
+      SMS_TOKEN: ${SMS_TOKEN:-}
+    ports:
+      - "127.0.0.1:8080:8080"
+  bootstrap:
+    build: .
+    profiles: ["setup"]
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://venus:${POSTGRES_PASSWORD}@db:5432/venusguard?sslmode=disable
+    command: ["-bootstrap"]
+  web:
+    build: ./web
+    depends_on: [cloud]
+    ports:
+      - "127.0.0.1:3000:80"
+volumes:
+  postgres:

@@ -1,0 +1,41 @@
+name: Starter checks
+on: [push, pull_request]
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: venus_test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 15
+    env:
+      VENUS_TEST_DATABASE_URL: postgres://postgres:test-only@localhost:5432/venus_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: false
+      - run: go mod tidy
+      - run: go test -race ./...
+      - run: go vet ./...
+      - run: mkdir -p bin && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o bin/venus-agent.exe ./cmd/agent
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-agent
+          path: bin/venus-agent.exe
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install
+      - run: npm run build
