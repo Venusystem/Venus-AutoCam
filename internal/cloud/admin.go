@@ -222,16 +222,22 @@ func (s *Server) adminAccess(w http.ResponseWriter, r *http.Request, ses *sessio
 	if err != nil {
 		return err
 	}
-	return s.platformTx(r.Context(), func(tx *sql.Tx) error {
+	err = s.platformTx(r.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(r.Context(), "UPDATE sessions SET company_id=$2,support_grant_id=$3 WHERE token_hash=$1", ses.TokenHash, id, grant); err != nil {
 			return err
 		}
-		if err := audit(r.Context(), tx, id, ses, "support.access_started", id, map[string]int64{"grant": grant}); err != nil {
-			return err
-		}
-		reply(w, map[string]any{"ok": true, "grant_id": grant})
-		return nil
+		return audit(r.Context(), tx, id, ses, "support.access_started", id, map[string]int64{"grant": grant})
 	})
+	if err != nil {
+		return err
+	}
+	// Respond with the refreshed Me so the UI can show the support banner.
+	ses2, err := s.loadSession(r.Context(), r)
+	if err != nil {
+		return err
+	}
+	s.writeMe(w, r, ses2)
+	return nil
 }
 
 func (s *Server) adminPackages(w http.ResponseWriter, r *http.Request, ses *session) error {
@@ -306,7 +312,7 @@ func (s *Server) adminUsage(w http.ResponseWriter, r *http.Request, ses *session
 	if _, err := time.Parse("2006-01", month); err != nil {
 		return errInvalid("month must be YYYY-MM")
 	}
-	return s.adminList(w, r, `SELECT c.id AS company_id,c.name,
+	return s.adminList(w, r, `SELECT c.id AS company_id,c.name AS company_name,
 		COALESCE(sum(u.count) FILTER (WHERE u.channel='sms'),0) AS sms,
 		COALESCE(sum(u.count) FILTER (WHERE u.channel='email'),0) AS email,
 		COALESCE(sum(u.cost_micros),0) AS cost_micros

@@ -13,10 +13,10 @@ import { Input, NativeSelect, Textarea } from '@/components/ui/input';
 import { Field, Label } from '@/components/ui/label';
 import { Table, TBody, TD, TH, THead, TR } from '@/components/ui/table';
 
-const STATUSES = ['open', 'pending', 'resolved', 'closed'];
+const STATUSES = ['open', 'in_progress', 'waiting', 'closed'];
 const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
 const PRIORITY_TONE: Record<string, 'neutral' | 'info' | 'warn' | 'bad'> = { low: 'neutral', normal: 'info', high: 'warn', urgent: 'bad' };
-const STATUS_TONE: Record<string, 'good' | 'info' | 'warn' | 'neutral'> = { open: 'warn', pending: 'info', resolved: 'good', closed: 'neutral' };
+const STATUS_TONE: Record<string, 'good' | 'info' | 'warn' | 'neutral'> = { open: 'warn', in_progress: 'info', waiting: 'info', closed: 'neutral' };
 
 function CreateTicket({ onClose }: { onClose: () => void }) {
   const companies = useQuery({ queryKey: ['admin', 'companies'], queryFn: api.admin.companies });
@@ -154,7 +154,7 @@ export function Tickets() {
   const rows = useMemo(
     () =>
       (q.data ?? [])
-        .filter((t) => (status === 'active' ? t.status !== 'resolved' && t.status !== 'closed' : !status || t.status === status))
+        .filter((t) => (status === 'active' ? t.status !== 'closed' : !status || t.status === status))
         .sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
     [q.data, status],
   );
@@ -165,7 +165,7 @@ export function Tickets() {
         <div className="flex items-center gap-2">
           <Label htmlFor={sid} className="text-xs">Status</Label>
           <NativeSelect id={sid} value={status} onChange={(e) => setStatus(e.target.value)} className="h-8 w-36">
-            <option value="active">Open &amp; pending</option>
+            <option value="active">Not closed</option>
             <option value="">All</option>
             {STATUSES.map((s) => (
               <option key={s} value={s}>{humanize(s)}</option>
