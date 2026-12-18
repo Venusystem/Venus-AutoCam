@@ -1,0 +1,224 @@
+# Windows agent end-to-end test on a real Windows runner.
+#
+# Installs venus-agent the way a technician would (enroll as an administrator,
+# install-service, start) and drives it against a real cloud API + PostgreSQL
+# and the Digest-protected Hikvision simulator, all on the runner's loopback.
+# It exercises what Linux tests cannot: the Service Control Manager, the
+# NT SERVICE\VenusGuardAgent virtual account, DPAPI token hand-off, the
+# credential vault under the service account, data-directory ACLs, SCM
+# recovery after a crash, restart and uninstall.
+#
+# Limits: Windows Server (GitHub image), not a customer Windows 10/11 PC;
+# simulator, not real Hikvision hardware; no installer (see ci.yml).
+name: Windows agent E2E
+
+on:
+  push:
+    branches: [main, master, "release/**", "claude/**"]
+    paths:
+      - "cmd/**"
+      - "internal/**"
+      - "metadata/**"
+      - "scripts/e2e/**"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/windows-agent-e2e.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-agent-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: "1.27.x"
+  CLOUD: http://127.0.0.1:8080
+  INST: C:\Program Files\VenusGuard
+  DATA: C:\ProgramData\VenusGuard
+
+jobs:
+  agent-service:
+    name: venus-agent as a Windows service
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: go.sum
+
+      - name: Environment
+        run: |
+          [Environment]::OSVersion.VersionString
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          "Elevated: " + ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          go version
+
+      - name: Build binaries
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          go build -trimpath -ldflags "-X main.version=0.2.0-e2e.${{ github.run_number }}" -o dist/venus-agent.exe ./cmd/agent
+          go build -trimpath -o dist/venus-cloud.exe ./cmd/cloud
+          go build -trimpath -o dist/simulator.exe ./cmd/simulator
+          go build -trimpath -o dist/discover.exe ./cmd/discover
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Start PostgreSQL, cloud and simulator
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Secret([int]$n) { -join ((1..$n) | ForEach-Object { '{0:x2}' -f (Get-Random -Maximum 256) }) }
+          $adminPw = Secret 16; $simPw = Secret 12
+          "::add-mask::$adminPw"; "::add-mask::$simPw"
+          "PLATFORM_ADMIN_EMAIL=root@e2e.test" >> $env:GITHUB_ENV
+          "PLATFORM_ADMIN_PASSWORD=$adminPw" >> $env:GITHUB_ENV
+          "SIM_PW=$simPw" >> $env:GITHUB_ENV
+
+          $pg = Get-Service -Name 'postgresql*' | Select-Object -First 1
+          Set-Service -Name $pg.Name -StartupType Manual
+          Start-Service -Name $pg.Name
+          $env:PGPASSWORD = 'root'
+          & "$env:PGBIN\psql.exe" -U postgres -h 127.0.0.1 -c "CREATE DATABASE venus_e2e"
+          if ($LASTEXITCODE) { throw "createdb failed" }
+
+          $env:DATABASE_URL = 'postgres://postgres:root@127.0.0.1:5432/venus_e2e?sslmode=disable'
+          $env:COOKIE_SECURE = 'false'
+          $env:LISTEN_ADDR = '127.0.0.1:8080'
+          $env:PLATFORM_ADMIN_EMAIL = 'root@e2e.test'
+          $env:PLATFORM_ADMIN_PASSWORD = $adminPw
+          & dist\venus-cloud.exe -bootstrap-admin
+          if ($LASTEXITCODE) { throw "bootstrap-admin failed" }
+          New-Item -ItemType Directory -Force logs | Out-Null
+          Start-Process dist\venus-cloud.exe -RedirectStandardOutput logs\cloud.out.log -RedirectStandardError logs\cloud.log -WindowStyle Hidden
+          $env:VENUS_SIM_PASSWORD = $simPw
+          Start-Process dist\simulator.exe -ArgumentList '-listen','127.0.0.1:8091' -RedirectStandardOutput logs\sim.out.log -RedirectStandardError logs\sim.log -WindowStyle Hidden
+          for ($i = 0; $i -lt 30; $i++) {
+            try { if ((Invoke-WebRequest "$env:CLOUD/healthz" -UseBasicParsing).StatusCode -eq 200) { 'cloud up'; break } } catch {}
+            Start-Sleep 1
+          }
+          Invoke-WebRequest "$env:CLOUD/healthz" -UseBasicParsing | Out-Null
+
+      - name: Provision company, site and enrollment code (cloud API)
+        run: python scripts/e2e/agent_e2e.py provision $env:CLOUD "$env:RUNNER_TEMP\e2e-state.json"
+
+      - name: Install like a technician (vault, enroll, install-service, start)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force $env:INST, $env:DATA | Out-Null
+          Copy-Item dist\venus-agent.exe, dist\discover.exe $env:INST
+          Copy-Item metadata\profiles.json $env:DATA
+          @'
+          {
+            "cloud_url": "http://127.0.0.1:8080",
+            "profiles_file": "profiles.json",
+            "database": "edge.db",
+            "update_check_minutes": -1,
+            "devices": [
+              {"id": "nvr-01", "name": "Main NVR", "kind": "nvr", "profile": "simulator-hikvision", "address": "127.0.0.1", "credential_ref": "sim-nvr"},
+              {"id": "cam-01", "name": "Entrance", "kind": "camera", "parent_id": "nvr-01", "profile": "simulator-hikvision-camera", "address": "127.0.0.1", "credential_ref": "sim-nvr", "channel": 1},
+              {"id": "cam-02", "name": "Car park", "kind": "camera", "parent_id": "nvr-01", "profile": "simulator-hikvision-camera", "address": "127.0.0.1", "credential_ref": "sim-nvr", "channel": 2}
+            ]
+          }
+          '@ | Set-Content -Encoding utf8NoBOM "$env:DATA\agent.local.json"
+
+          # Device credential: stored by the installing administrator.
+          $env:SIM_PW | & "$env:INST\discover.exe" vault -vault "$env:DATA\vault.json" -set sim-nvr -user admin
+          if ($LASTEXITCODE) { throw "vault set failed" }
+
+          $code = (Get-Content "$env:RUNNER_TEMP\e2e-state.json" | ConvertFrom-Json).code
+          & "$env:INST\venus-agent.exe" enroll -config "$env:DATA\agent.local.json" -code $code -hostname e2e-runner
+          if ($LASTEXITCODE) { throw "enroll failed" }
+          & "$env:INST\venus-agent.exe" install-service -config "$env:DATA\agent.local.json"
+          if ($LASTEXITCODE) { throw "install-service failed" }
+          sc.exe qc VenusGuardAgent
+          sc.exe qfailure VenusGuardAgent
+          icacls $env:DATA
+          Start-Service VenusGuardAgent
+          Get-Service VenusGuardAgent | Format-List Name, Status, StartType
+
+      - name: Agent heartbeats and every device becomes healthy
+        run: |
+          python scripts/e2e/agent_e2e.py agent $env:CLOUD "$env:RUNNER_TEMP\e2e-state.json" 120 reachable
+          if ($LASTEXITCODE) { exit 1 }
+          python scripts/e2e/agent_e2e.py wait $env:CLOUD "$env:RUNNER_TEMP\e2e-state.json" 180 nvr-01=healthy cam-01=healthy cam-02=healthy
+          if ($LASTEXITCODE) { exit 1 }
+          "Token hand-off file left behind: " + (Test-Path "$env:DATA\agent-token.dpapi.import")
+          Get-ChildItem $env:DATA | Format-Table Name, Length
+
+      - name: Recording fault is confirmed, then resolves
+        run: |
+          Invoke-WebRequest -Method Post 'http://127.0.0.1:8082/control?channel=2&recording=off' -UseBasicParsing | Out-Null
+          python scripts/e2e/agent_e2e.py incident $env:CLOUD "$env:RUNNER_TEMP\e2e-state.json" 180 cam-02 recording confirmed
+          if ($LASTEXITCODE) { exit 1 }
+          Invoke-WebRequest -Method Post 'http://127.0.0.1:8082/control?channel=2&recording=on' -UseBasicParsing | Out-Null
+          python scripts/e2e/agent_e2e.py incident $env:CLOUD "$env:RUNNER_TEMP\e2e-state.json" 240 cam-02 recording resolved
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Crash recovery (SCM restarts a killed agent) and service restart
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $before = (Get-CimInstance Win32_Service -Filter "Name='VenusGuardAgent'").ProcessId
+          "agent PID before kill: $before"
+          Stop-Process -Id $before -Force
+          $after = 0
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep 1
+            $s = Get-CimInstance Win32_Service -Filter "Name='VenusGuardAgent'"
+            if ($s.State -eq 'Running' -and $s.ProcessId -ne 0 -and $s.ProcessId -ne $before) { $after = $s.ProcessId; break }
+          }
+          if (-not $after) { throw "SCM did not restart the agent within 60s after a crash" }
+          "SCM restarted the agent after $i s, new PID $after"
+          Restart-Service VenusGuardAgent
+          Get-Service VenusGuardAgent | Format-List Name, Status
+          # Heartbeats must continue with the DPAPI token after both restarts.
+          python scripts/e2e/agent_e2e.py wait $env:CLOUD "$env:RUNNER_TEMP\e2e-state.json" 120 nvr-01=healthy cam-02=healthy
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Stopped service is reported as site unreachable
+        run: |
+          Stop-Service VenusGuardAgent
+          python scripts/e2e/agent_e2e.py incident $env:CLOUD "$env:RUNNER_TEMP\e2e-state.json" 360 "@agent" heartbeat confirmed
+          if ($LASTEXITCODE) { exit 1 }
+          Start-Service VenusGuardAgent
+          python scripts/e2e/agent_e2e.py incident $env:CLOUD "$env:RUNNER_TEMP\e2e-state.json" 180 "@agent" heartbeat resolved
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Uninstall keeps data
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & "$env:INST\venus-agent.exe" uninstall-service
+          if ($LASTEXITCODE) { throw "uninstall-service failed" }
+          if (Get-Service VenusGuardAgent -ErrorAction SilentlyContinue) { throw "service still registered" }
+          foreach ($f in 'agent.local.json', 'edge.db', 'vault.json') {
+            if (-not (Test-Path "$env:DATA\$f")) { throw "$f was removed by uninstall" }
+          }
+          'service removed; configuration, database and vault kept'
+
+      - name: Diagnostics (always)
+        if: always()
+        run: |
+          "--- venus-agent status"
+          & "$env:INST\venus-agent.exe" status -config "$env:DATA\agent.local.json" 2>&1
+          "--- data directory"
+          Get-ChildItem $env:DATA -Recurse -ErrorAction SilentlyContinue | Format-Table FullName, Length
+          "--- agent log (tail)"
+          Get-ChildItem "$env:DATA\logs" -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { "## $($_.Name)"; Get-Content $_.FullName -Tail 80 }
+          "--- cloud log (tail)"
+          Get-Content logs\cloud.log -Tail 60 -ErrorAction SilentlyContinue
+          "--- simulator log (tail)"
+          Get-Content logs\sim.log -Tail 20 -ErrorAction SilentlyContinue
+          "--- Service Control Manager events"
+          Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'} -MaxEvents 200 -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'Venus' } | Format-Table TimeCreated, Id, Message -Wrap
+          "--- Application errors"
+          Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2} -MaxEvents 30 -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'venus' } | Format-Table TimeCreated, ProviderName, Message -Wrap
