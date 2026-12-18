@@ -40,7 +40,7 @@ firmware has been tested, and the agent has not run on real Windows. Read
     [BACKUP_RESTORE](docs/BACKUP_RESTORE.md).
 
 ## Quick start (development, Linux/macOS/WSL)
-Prerequisites: Go 1.24+, Node 22, Docker Compose, and optionally ffprobe/ffmpeg.
+Prerequisites: Go 1.26+, Node 22, Docker Compose, and optionally ffprobe/ffmpeg.
 
 1. Copy `.env.example` to `.env` (`chmod 600 .env`). Set `POSTGRES_PASSWORD`
    (`openssl rand -hex 32`), `PLATFORM_ADMIN_EMAIL` and `PLATFORM_ADMIN_PASSWORD`.

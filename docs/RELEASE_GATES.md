@@ -10,11 +10,11 @@ pilot agreement.
 Status values: **NOT MET** (default), **MET** (evidence linked), **WAIVED**
 (pilot only; name, date, reason).
 
-Last reviewed: 2026-12-17 — release candidate: none.
+Last reviewed: 2026-12-18 — release candidate: none.
 
 | Gate | Requirement | Test IDs | Status | Evidence / notes |
 |---|---|---|---|---|
-| G-CI | CI green on the release commit: Go race tests with PostgreSQL, vet, gofmt, staticcheck, govulncheck, Windows build/tests, web build, images | U-1…U-6, U-8 | NOT MET | CI workflows written 2026-12-17; no GitHub Actions run yet. Locally: staticcheck reports 4 × ST1013 in `internal/cloud` (code owned by backend workstream); govulncheck not runnable offline |
+| G-CI | CI green on the release commit: Go race tests with PostgreSQL, vet, gofmt, staticcheck, govulncheck, Windows build/tests, web build, images | U-1…U-6, U-8 | NOT MET | No release commit yet. First full CI run on the work branch (50272873813, 2026-12-18): web, images, Windows tests, scripts, installer passed; **govulncheck failed** (10 reachable vulns in excelize v2.9.0, x/text v0.23.0, pgx v5.7.2), so race tests were skipped. Dependencies upgraded (excelize v2.11.1, x/text v0.45.0, pgx v5.13.0; Go ≥ 1.26); race tests with PostgreSQL and staticcheck pass locally on Go 1.27.5; re-run pending |
 | G-INT | Integration suite (auth, agent protocol, incidents, notifications, limits) | I-1…I-6 | NOT MET | |
 | G-SEC-1 | Tenant isolation: route matrix and RLS tests pass; platform-admin restrictions | TI-1…TI-5 | NOT MET | |
 | G-SEC-2 | API uses a non-superuser, non-owner DB role so RLS applies | TI-2 | NOT MET | Compose currently connects as the `venus` superuser (see `docs/SECURITY.md` §3) |
@@ -24,7 +24,7 @@ Last reviewed: 2026-12-17 — release candidate: none.
 | G-SCALE | 64-camera benchmark and cloud load test | B-1…B-3 | NOT MET | |
 | G-NOTIFY | Real SMS and e-mail delivery, failure handling, escalation | N-1…N-4 | NOT MET | |
 | G-OFFLINE | Offline sync / fault injection | OS-1…OS-4 | NOT MET | |
-| G-WIN | Windows install, ACL, DPAPI, reboot, upgrade, auto-update, uninstall | W-1…W-7 | NOT MET | installer not yet compiled (no Windows/Inno Setup in authoring env) |
+| G-WIN | Windows install, ACL, DPAPI, reboot, upgrade, auto-update, uninstall | W-1…W-7 | NOT MET | Partial, Windows Server 2025 runner only, unsigned build, simulator devices (`windows-agent-e2e.yml`, run 50272873767): W-1 silent install/enrollment ✔ (wizard not run); W-2 ACLs ✔ by `icacls` (no standard-user access attempt); W-3 DPAPI token + vault ✔ (copy-to-other-PC not tried); W-5 upgrade ✔ silent only, identity kept; W-7 default uninstall keeps data, `/PURGEDATA=1` removes it ✔. **Missing:** W-4 reboot, W-6 auto-update on Windows, Windows 10/11 and Server 2019/2022, interactive installs |
 | G-SIGN | Authenticode-signed installer, uninstaller and agent; ed25519-signed update manifest; SHA256SUMS published | W-8, U-7 | NOT MET | signing pipeline written; no certificate or update key configured; signmanifest unit tests pass locally |
 | G-BACKUP | Backup round-trip automated; restore drill and DR exercise on staging; backup monitoring | BR-1…BR-4 | NOT MET | BR-1 passed locally 2026-12-17 only; BR-2…BR-4 not run |
 | G-SOAK | 72 h soak on ≥64 real cameras with fault injection | SOAK-1 | NOT MET | harness only (`scripts/soak`); no soak run |

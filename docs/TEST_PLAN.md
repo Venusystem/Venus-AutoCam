@@ -84,13 +84,13 @@ Environments: **CI** = GitHub Actions; **STG** = staging cloud deployed with
 
 | ID | Test | How | Pass criteria | Evidence |
 |---|---|---|---|---|
-| W-1 | Fresh install | signed installer on clean Win 10/11 and Server 2019/2022 VMs | enrollment via wizard and silent params; service running; agent active in web app | |
-| W-2 | ACLs | `icacls C:\ProgramData\VenusGuard`, attempt read as standard user | only SYSTEM, Administrators, service account; standard user denied | |
-| W-3 | DPAPI | inspect token/vault files | not plaintext; unusable when copied to another machine | |
+| W-1 | Fresh install | signed installer on clean Win 10/11 and Server 2019/2022 VMs | enrollment via wizard and silent params; service running; agent active in web app |  PARTIAL 2026-12-18: unsigned installer, silent params, Windows Server 2025 runner; service running, agent active (run 50272873767). Wizard, Win 10/11, Server 2019/2022 not run |
+| W-2 | ACLs | `icacls C:\ProgramData\VenusGuard`, attempt read as standard user | only SYSTEM, Administrators, service account; standard user denied |  PARTIAL: `icacls` shows only SYSTEM, Administrators, service (data dir) and SYSTEM, Administrators, writer, service read (vault.json); no standard-user read attempt |
+| W-3 | DPAPI | inspect token/vault files | not plaintext; unusable when copied to another machine |  PARTIAL: token hand-off and vault decrypted by the service; not plaintext by construction; copy to another machine not tried |
 | W-4 | Reboot | reboot 3× | service auto-starts, reconnects within 2 min | |
-| W-5 | Upgrade | install N then N+1 (interactive and silent) | no prompts; same agent ID; data/config preserved; outbox delivered | |
+| W-5 | Upgrade | install N then N+1 (interactive and silent) | no prompts; same agent ID; data/config preserved; outbox delivered |  PARTIAL: silent N→N (same build) over a running install, same agent ID, devices healthy after; interactive and true N→N+1 not run |
 | W-6 | Auto-update | serve signed manifest; then a tampered one | signed update applied; tampered/unsigned/downgrade rejected | |
-| W-7 | Uninstall | default, then with "delete all data", and `/PURGEDATA` | data kept by default; removed only when chosen; service removed | |
+| W-7 | Uninstall | default, then with "delete all data", and `/PURGEDATA` | data kept by default; removed only when chosen; service removed |  PARTIAL: silent default uninstall keeps data and silent repair reuses identity; `/PURGEDATA=1` leaves the data folder empty; interactive "delete all data" not run |
 | W-8 | Signatures | `signtool verify /pa` setup, uninstaller, agent | valid, timestamped, ATOVA publisher | |
 
 ## 9. Backup / restore

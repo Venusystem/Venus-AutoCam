@@ -70,7 +70,7 @@ superuser for migrations only. Tracked as release gate G-SEC-2.
 | `UPDATE_SIGNING_PRIVATE_KEY` | GitHub Actions secret (protected `release` environment recommended) | release workflow only |
 | `SIGNING_CERT_PFX_BASE64` / `_PASSWORD` | GitHub Actions secret, or cloud HSM signing | installer job only |
 | Agent token | DPAPI (machine scope) + restrictive ACL under `C:\ProgramData\VenusGuard` | SYSTEM, Administrators, service account |
-| Camera credentials | DPAPI vault under `C:\ProgramData\VenusGuard` | same |
+| Camera credentials | DPAPI **machine-scope** vault (`vault.json`) under `C:\ProgramData\VenusGuard`, protected file DACL; the service SID may only read | SYSTEM, Administrators (can decrypt), service account (read). Accepted trade-off: the technician writes as an administrator and the service reads as `NT SERVICE\VenusGuardAgent`, so user scope cannot work; a local administrator can already act as the service. |
 | Backup private key (age/gpg) | offline, two custodians | restore operators |
 
 Never put secrets in: source control, Docker images, command lines (visible in
