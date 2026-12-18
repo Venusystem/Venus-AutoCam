@@ -121,14 +121,19 @@ jobs:
           New-Item -ItemType Directory -Force bin | Out-Null
           # -X is ignored by the linker if main.version does not exist.
           go build -trimpath -ldflags "-s -w -X main.version=$env:VG_VERSION" -o bin/venus-agent.exe ./cmd/agent
+          # discover.exe stores device credentials in the agent's vault on site.
+          go build -trimpath -ldflags "-s -w" -o bin/discover.exe ./cmd/discover
           (Get-FileHash bin/venus-agent.exe -Algorithm SHA256).Hash.ToLower() + "  venus-agent.exe" | Out-File -Encoding ascii bin/venus-agent.exe.sha256
-          Get-Content bin/venus-agent.exe.sha256
+          (Get-FileHash bin/discover.exe -Algorithm SHA256).Hash.ToLower() + "  discover.exe" | Out-File -Encoding ascii bin/discover.exe.sha256
+          Get-Content bin/venus-agent.exe.sha256, bin/discover.exe.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: venus-agent-exe
           path: |
             bin/venus-agent.exe
             bin/venus-agent.exe.sha256
+            bin/discover.exe
+            bin/discover.exe.sha256
           if-no-files-found: error
           retention-days: 30
 
@@ -176,14 +181,16 @@ jobs:
           if (-not $signtool) { throw "signtool.exe not found" }
           "thumbprint=$($cert.Thumbprint)" >> $env:GITHUB_OUTPUT
           "signtool=$($signtool.FullName)" >> $env:GITHUB_OUTPUT
-      - name: Sign venus-agent.exe
+      - name: Sign venus-agent.exe and discover.exe
         if: steps.cert.outcome == 'success'
         shell: pwsh
         run: |
-          & "${{ steps.cert.outputs.signtool }}" sign /sha1 "${{ steps.cert.outputs.thumbprint }}" /fd sha256 /tr $env:TIMESTAMP_URL /td sha256 /d "Venus Guard Agent" bin\venus-agent.exe
-          if ($LASTEXITCODE -ne 0) { throw "signtool failed" }
-          & "${{ steps.cert.outputs.signtool }}" verify /pa /v bin\venus-agent.exe
-          if ($LASTEXITCODE -ne 0) { throw "signature verification failed" }
+          foreach ($f in 'bin\venus-agent.exe', 'bin\discover.exe') {
+            & "${{ steps.cert.outputs.signtool }}" sign /sha1 "${{ steps.cert.outputs.thumbprint }}" /fd sha256 /tr $env:TIMESTAMP_URL /td sha256 /d "Venus Guard Agent" $f
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed for $f" }
+            & "${{ steps.cert.outputs.signtool }}" verify /pa /v $f
+            if ($LASTEXITCODE -ne 0) { throw "signature verification failed for $f" }
+          }
       - name: Compile installer
         shell: pwsh
         run: |

@@ -8,8 +8,11 @@
 # credential vault under the service account, data-directory ACLs, SCM
 # recovery after a crash, restart and uninstall.
 #
+# The agent is installed and removed with the real Inno Setup installer
+# (silent mode), which runs configure-service.ps1 under Windows PowerShell 5.1.
+#
 # Limits: Windows Server (GitHub image), not a customer Windows 10/11 PC;
-# simulator, not real Hikvision hardware; no installer (see ci.yml).
+# simulator, not real Hikvision hardware; unsigned installer.
 name: Windows agent E2E
 
 on:
@@ -21,6 +24,7 @@ on:
       - "metadata/**"
       - "scripts/e2e/**"
       - "scripts/signmanifest/**"
+      - "installer/**"
       - "go.mod"
       - "go.sum"
       - ".github/workflows/windows-agent-e2e.yml"
@@ -71,9 +75,19 @@ jobs:
           go build -trimpath -o dist/discover.exe ./cmd/discover
           Get-ChildItem dist | Format-Table Name, Length
 
+      - name: Compile the installer (Inno Setup)
+        run: |
+          New-Item -ItemType Directory -Force bin | Out-Null
+          Copy-Item dist/venus-agent.exe, dist/discover.exe bin/
+          choco install innosetup --no-progress -y
+          if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed" }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=0.2.0-e2e.${{ github.run_number }}" installer\VenusGuard.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          Get-ChildItem installer\output | Format-Table Name, Length
+
       - name: Go unit tests on Windows (DPAPI token store, vault, service, edge)
         run: go test -count=1 ./...
 
       - name: Agent as a Windows service, end to end (scripts/e2e/windows-agent-e2e.ps1)
         if: ${{ !cancelled() }}
-        run: ./scripts/e2e/windows-agent-e2e.ps1
+        run: ./scripts/e2e/windows-agent-e2e.ps1 -Installer (Get-ChildItem installer\output\VenusGuardSetup-*.exe).FullName

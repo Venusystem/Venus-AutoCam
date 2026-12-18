@@ -69,6 +69,7 @@ Name: "{commonappdata}\VenusGuard\logs"; Flags: uninsneveruninstall
 
 [Files]
 Source: "..\bin\{#AgentExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\bin\discover.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "configure-service.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\metadata\profiles.json"; DestDir: "{app}\metadata"; Flags: ignoreversion
 Source: "..\agent.example.json"; DestDir: "{app}"; DestName: "agent.template.json"; Flags: ignoreversion

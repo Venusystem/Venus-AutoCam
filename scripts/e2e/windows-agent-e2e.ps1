@@ -20,6 +20,13 @@
   as installed on GitHub Windows runners (service postgresql*, PGBIN, user
   postgres / password root). Not for use on a machine with real data.
 #>
+param(
+  # Path to VenusGuardSetup-*.exe. When given, the agent is installed and
+  # removed with the real Inno Setup installer (silent mode), which runs
+  # configure-service.ps1 under Windows PowerShell 5.1. Without it the script
+  # performs the same steps by hand (enroll, install-service).
+  [string]$Installer = ''
+)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
@@ -61,6 +68,9 @@ function Show-Diagnostics {
   Write-Host '::group::Diagnostics'
   try {
     $agent = Join-Path $Inst 'venus-agent.exe'
+    foreach ($l in (Join-Path $Data 'logs\install.log'), (Join-Path $Logs 'setup.log')) {
+      if (Test-Path $l) { Write-Host "--- $l (tail)"; Get-Content $l -Tail 60 | Out-Host }
+    }
     if (Test-Path $agent) {
       Write-Host '--- venus-agent status'
       & $agent status -config (Join-Path $Data 'agent.local.json') 2>&1 | Out-Host
@@ -120,33 +130,64 @@ try {
     Driver @('provision', $Cloud, $State)
   }
 
-  Stage 'Install like a technician: store credential, enroll, install-service, start' {
-    New-Item -ItemType Directory -Force $Inst, $Data | Out-Null
-    Copy-Item dist\venus-agent.exe, dist\discover.exe $Inst
-    Copy-Item metadata\profiles.json $Data
-    $cfg = [ordered]@{
-      cloud_url            = $Cloud
-      profiles_file        = 'profiles.json'
-      database             = 'edge.db'
-      update_check_minutes = -1
-      devices              = @(
-        [ordered]@{ id = 'nvr-01'; name = 'Main NVR'; kind = 'nvr'; profile = 'simulator-hikvision'; address = '127.0.0.1'; credential_ref = 'sim-nvr' }
-        [ordered]@{ id = 'cam-01'; name = 'Entrance'; kind = 'camera'; parent_id = 'nvr-01'; profile = 'simulator-hikvision-camera'; address = '127.0.0.1'; credential_ref = 'sim-nvr'; channel = 1 }
-        [ordered]@{ id = 'cam-02'; name = 'Car park'; kind = 'camera'; parent_id = 'nvr-01'; profile = 'simulator-hikvision-camera'; address = '127.0.0.1'; credential_ref = 'sim-nvr'; channel = 2 }
-      )
+  $script:cfgPath = Join-Path $Data 'agent.local.json'
+  $script:devices = @(
+    [ordered]@{ id = 'nvr-01'; name = 'Main NVR'; kind = 'nvr'; profile = 'simulator-hikvision'; address = '127.0.0.1'; credential_ref = 'sim-nvr' }
+    [ordered]@{ id = 'cam-01'; name = 'Entrance'; kind = 'camera'; parent_id = 'nvr-01'; profile = 'simulator-hikvision-camera'; address = '127.0.0.1'; credential_ref = 'sim-nvr'; channel = 1 }
+    [ordered]@{ id = 'cam-02'; name = 'Car park'; kind = 'camera'; parent_id = 'nvr-01'; profile = 'simulator-hikvision-camera'; address = '127.0.0.1'; credential_ref = 'sim-nvr'; channel = 2 }
+  )
+
+  if ($Installer) {
+    Stage 'Silent install with the real installer (enrolls and starts the service)' {
+      $code = (Get-Content $State -Raw | ConvertFrom-Json).code
+      $setupLog = Join-Path $Logs 'setup.log'
+      $p = Start-Process $Installer -Wait -PassThru -ArgumentList @(
+        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$setupLog`"", "/CLOUDURL=$Cloud", "/ENROLLCODE=$code")
+      if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode) (see setup.log and logs\install.log)" }
+      foreach ($f in 'venus-agent.exe', 'discover.exe', 'configure-service.ps1') {
+        if (-not (Test-Path (Join-Path $Inst $f))) { throw "installer did not install $f" }
+      }
+      if ((Get-Service VenusGuardAgent).Status -ne 'Running') { throw 'service not running after install' }
+      if ((Get-Content (Join-Path $Data 'logs\install.log') -Raw) -match [regex]::Escape($code)) { throw 'enrollment code leaked into install.log' }
+      if ((Get-Content $setupLog -Raw) -match [regex]::Escape($code)) {
+        $script:Results.Add('WARN  Inno setup log contains the (single-use) enrollment code from /ENROLLCODE=')
+        Write-Host '::warning::Inno setup log contains the single-use enrollment code (command line logging)'
+      }
+      sc.exe qc VenusGuardAgent | Out-Host
+      sc.exe qfailure VenusGuardAgent | Out-Host
+      icacls $Data | Out-Host
+      Driver @('agent', $Cloud, $State, '120', 'reachable')
     }
-    $cfgPath = Join-Path $Data 'agent.local.json'
-    $cfg | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $cfgPath
-    # The installing administrator stores the device credential.
-    Invoke-Native 'vault -set' { $simPw | & (Join-Path $Inst 'discover.exe') vault -vault (Join-Path $Data 'vault.json') -set sim-nvr -user admin }
-    $code = (Get-Content $State -Raw | ConvertFrom-Json).code
-    Invoke-Native 'enroll' { & (Join-Path $Inst 'venus-agent.exe') enroll -config $cfgPath -code $code -hostname e2e-runner }
-    Invoke-Native 'install-service' { & (Join-Path $Inst 'venus-agent.exe') install-service -config $cfgPath }
-    sc.exe qc VenusGuardAgent | Out-Host
-    sc.exe qfailure VenusGuardAgent | Out-Host
-    icacls $Data | Out-Host
-    Start-Service VenusGuardAgent
-    Get-Service VenusGuardAgent | Format-List Name, Status, StartType | Out-Host
+    Stage 'Technician adds devices and the NVR credential, restarts the service' {
+      $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
+      $cfg.devices = $devices
+      $cfg | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8NoBOM $cfgPath
+      Invoke-Native 'vault -set' { $simPw | & (Join-Path $Inst 'discover.exe') vault -vault (Join-Path $Data 'vault.json') -set sim-nvr -user admin }
+      Restart-Service VenusGuardAgent
+    }
+  } else {
+    Stage 'Install by hand: store credential, enroll, install-service, start' {
+      New-Item -ItemType Directory -Force $Inst, $Data | Out-Null
+      Copy-Item dist\venus-agent.exe, dist\discover.exe $Inst
+      Copy-Item metadata\profiles.json $Data
+      $cfg = [ordered]@{
+        cloud_url            = $Cloud
+        profiles_file        = 'profiles.json'
+        database             = 'edge.db'
+        update_check_minutes = -1
+        devices              = $devices
+      }
+      $cfg | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8NoBOM $cfgPath
+      # The installing administrator stores the device credential.
+      Invoke-Native 'vault -set' { $simPw | & (Join-Path $Inst 'discover.exe') vault -vault (Join-Path $Data 'vault.json') -set sim-nvr -user admin }
+      $code = (Get-Content $State -Raw | ConvertFrom-Json).code
+      Invoke-Native 'enroll' { & (Join-Path $Inst 'venus-agent.exe') enroll -config $cfgPath -code $code -hostname e2e-runner }
+      Invoke-Native 'install-service' { & (Join-Path $Inst 'venus-agent.exe') install-service -config $cfgPath }
+      sc.exe qc VenusGuardAgent | Out-Host
+      sc.exe qfailure VenusGuardAgent | Out-Host
+      icacls $Data | Out-Host
+      Start-Service VenusGuardAgent
+    }
   }
 
   Stage 'Agent heartbeats and every device becomes healthy' {
@@ -193,8 +234,18 @@ try {
     Driver @('incident', $Cloud, $State, '180', '@agent', 'heartbeat', 'resolved')
   }
 
-  Stage 'uninstall-service removes the service and keeps the data' {
-    Invoke-Native 'uninstall-service' { & (Join-Path $Inst 'venus-agent.exe') uninstall-service }
+  Stage 'Uninstall removes the service and keeps the data' {
+    if ($Installer) {
+      $unins = Get-ChildItem $Inst -Filter 'unins*.exe' | Select-Object -First 1
+      if (-not $unins) { throw 'uninstaller not found' }
+      $p = Start-Process $unins.FullName -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+      if ($p.ExitCode -ne 0) { throw "uninstaller exit code $($p.ExitCode)" }
+      # The uninstaller removes itself asynchronously; give it a moment.
+      Start-Sleep 5
+      if (Test-Path (Join-Path $Inst 'venus-agent.exe')) { throw 'program files not removed' }
+    } else {
+      Invoke-Native 'uninstall-service' { & (Join-Path $Inst 'venus-agent.exe') uninstall-service }
+    }
     if (Get-Service VenusGuardAgent -ErrorAction SilentlyContinue) { throw 'service still registered' }
     foreach ($f in 'agent.local.json', 'edge.db', 'vault.json') {
       if (-not (Test-Path (Join-Path $Data $f))) { throw "$f was removed by uninstall" }
