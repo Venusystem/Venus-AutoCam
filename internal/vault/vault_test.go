@@ -157,3 +157,13 @@ func TestWipe(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceSIDMatchesWindowsDerivation(t *testing.T) {
+	// Published SID of NT SERVICE\TrustedInstaller (sc showsid TrustedInstaller).
+	if got := serviceSID("TrustedInstaller"); got != "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464" {
+		t.Fatalf("TrustedInstaller SID %s", got)
+	}
+	if serviceSID("venusguardagent") != ServiceAccountSID() {
+		t.Fatal("service SID must be case-insensitive")
+	}
+}

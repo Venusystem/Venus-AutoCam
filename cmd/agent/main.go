@@ -164,8 +164,23 @@ func setupLogging(c model.Config) (io.Closer, error) {
 	if e != nil {
 		return nil, e
 	}
-	log.SetOutput(io.MultiWriter(os.Stderr, rf))
+	log.SetOutput(fileFirst{file: rf, console: os.Stderr})
 	return rf, nil
+}
+
+// fileFirst writes every log line to the file, then best-effort to the
+// console. io.MultiWriter stops at the first failing writer, and under the
+// Windows SCM stderr is not a valid handle, so with MultiWriter(stderr, file)
+// the service log stayed empty (found in the Windows end-to-end run).
+type fileFirst struct {
+	file    io.Writer
+	console io.Writer
+}
+
+func (w fileFirst) Write(p []byte) (int, error) {
+	n, err := w.file.Write(p)
+	_, _ = w.console.Write(p)
+	return n, err
 }
 
 func cmdRun(args []string, stderr io.Writer) error {

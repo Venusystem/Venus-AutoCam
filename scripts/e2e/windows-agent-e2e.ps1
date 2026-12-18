@@ -9,7 +9,8 @@
   and asserts through the cloud API:
     1. heartbeats arrive and every device becomes healthy
     2. a recording fault is confirmed, then resolves
-    3. the Service Control Manager restarts a killed agent; Restart-Service works
+    2b. the service writes its log; vault.json is not readable by ordinary users
+  3. the Service Control Manager restarts a killed agent; Restart-Service works
     4. a stopped service raises "site unreachable", which resolves on start
     5. uninstall-service removes the service and keeps the data
   Everything runs in this one process tree so the background servers live for
@@ -153,6 +154,14 @@ try {
     Driver @('wait', $Cloud, $State, '180', 'nvr-01=healthy', 'cam-01=healthy', 'cam-02=healthy')
     $import = Get-ChildItem $Data -Filter '*.import' -ErrorAction SilentlyContinue
     if ($import) { throw "token hand-off file not consumed: $($import.Name)" }
+    # The service must write its own log (SCM gives it no console).
+    $log = Join-Path $Data 'logs\agent.log'
+    if (-not (Test-Path $log) -or (Get-Item $log).Length -eq 0) { throw 'service log is missing or empty' }
+    Get-Content $log -Tail 5 | Out-Host
+    # The vault must not be readable by ordinary local users.
+    $vaultAcl = (icacls (Join-Path $Data 'vault.json')) -join "`n"
+    Write-Host $vaultAcl
+    if ($vaultAcl -match 'BUILTIN\\Users|Everyone|Authenticated Users') { throw 'vault.json is readable by a broad group' }
   }
 
   Stage 'Recording fault is confirmed, then resolves' {

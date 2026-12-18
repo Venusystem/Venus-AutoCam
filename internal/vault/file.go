@@ -44,7 +44,7 @@ func readFile(path, scheme string) (*vaultFile, error) {
 		return nil, fmt.Errorf("vault: unsupported version %d", f.Version)
 	}
 	if f.Scheme != scheme {
-		return nil, fmt.Errorf("vault: file scheme %q does not match %q", f.Scheme, scheme)
+		return nil, fmt.Errorf("vault: %s uses scheme %q but this build reads %q; delete the file and store the credentials again with `discover vault -set`", path, f.Scheme, scheme)
 	}
 	if f.Entries == nil {
 		f.Entries = map[string][]byte{}
@@ -76,6 +76,11 @@ func atomicWrite(path string, data []byte, perm os.FileMode) error {
 	if err := tmp.Chmod(perm); err != nil && !isChmodUnsupported(err) {
 		cleanup()
 		return fmt.Errorf("vault: chmod: %w", err)
+	}
+	// Restrict access before any secret material is written.
+	if err := restrictFile(name); err != nil {
+		cleanup()
+		return err
 	}
 	if _, err := tmp.Write(data); err != nil {
 		cleanup()

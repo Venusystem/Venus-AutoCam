@@ -10,27 +10,25 @@ import (
 )
 
 // dpapiSealer protects entries with the Windows Data Protection API in
-// CURRENT-USER scope (CRYPTPROTECT_LOCAL_MACHINE is deliberately not set).
+// LOCAL-MACHINE scope, and every vault file write applies a protected DACL
+// (SYSTEM and Administrators full control, the NT SERVICE\VenusGuardAgent
+// account read, the writing account full control; see restrictFile).
 //
-// Why user scope: machine-scope blobs can be decrypted by any process on the
-// host, including every local user. The Venus Guard agent runs as a dedicated
-// service account, so user scope limits decryption to processes running as that
-// account (and to SYSTEM/administrators who can impersonate it or read its
-// profile's master keys — DPAPI is not a defence against local administrators).
-//
-// Operational consequences:
-//   - Entries must be written by a process running AS THE SERVICE ACCOUNT;
-//     entries written by an interactive administrator cannot be read by the
-//     service. The installer/edge tooling must run the vault writer under that
-//     account.
-//   - The account's user profile must be loadable (the SCM loads it for services).
-//   - Resetting the account's password administratively (not changing it) can
-//     make existing blobs undecryptable; re-enter credentials after such a reset.
+// Why machine scope: the agent runs as the per-service virtual account, while
+// credentials are entered by an administrator (`discover vault -set`). With
+// current-user scope the service could not decrypt anything an administrator
+// stored; a Windows end-to-end run showed every authenticated check reporting
+// "Credential unavailable in vault". Machine scope lets any process that can
+// READ the file decrypt it, so the file DACL is the access control: only
+// SYSTEM, administrators and the agent service can read it. Local
+// administrators can recover the credentials, as they could with user scope
+// (they control the service account). A copy of the file is useless on
+// another computer.
 //
 // The reference name is passed as optional entropy, binding each blob to its ref.
 type dpapiSealer struct{}
 
-const dpapiScheme = "dpapi-user"
+const dpapiScheme = "dpapi-machine"
 
 func (dpapiSealer) scheme() string { return dpapiScheme }
 
@@ -56,7 +54,7 @@ func (dpapiSealer) seal(ref string, plaintext []byte) ([]byte, error) {
 	}
 	entropy := []byte(ref)
 	var out windows.DataBlob
-	err := windows.CryptProtectData(blobOf(plaintext), nil, blobOf(entropy), 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, &out)
+	err := windows.CryptProtectData(blobOf(plaintext), nil, blobOf(entropy), 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN|windows.CRYPTPROTECT_LOCAL_MACHINE, &out)
 	if err != nil {
 		return nil, err
 	}
@@ -76,9 +74,8 @@ func (dpapiSealer) open(ref string, blob []byte) ([]byte, error) {
 	return takeBlob(&out), nil
 }
 
-// Open opens the platform default vault: a JSON file of DPAPI (current-user)
-// protected entries. The file should live in a directory ACL'd to the service
-// account and administrators; the installer owns that ACL.
+// Open opens the platform default vault: a JSON file of DPAPI (local-machine)
+// protected entries whose own DACL restricts reading (restrictFile).
 func Open(path string) (Store, error) {
 	return &fileStore{path: path, sealer: dpapiSealer{}}, nil
 }

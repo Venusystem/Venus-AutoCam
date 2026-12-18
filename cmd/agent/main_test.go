@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/Venusystem/venus-guard/internal/model"
+	"github.com/Venusystem/venus-guard/internal/service"
+	"github.com/Venusystem/venus-guard/internal/vault"
 )
 
 func writeConfig(t *testing.T, cloudURL string) string {
@@ -94,5 +96,29 @@ func TestEnrollThenStatusShowsNoSecrets(t *testing.T) {
 	s := out.String()
 	if strings.Contains(s, token) || !strings.Contains(s, "agent-42") || !strings.Contains(s, "Queue depth:       0") || !strings.Contains(s, "Token stored:      yes") {
 		t.Fatalf("unexpected status output:\n%s", s)
+	}
+}
+
+// The vault grants read access to the service account by name; it must be
+// the account this binary installs the service as.
+func TestVaultServiceNameMatchesService(t *testing.T) {
+	if vault.ServiceName != service.Name {
+		t.Fatalf("vault.ServiceName %q != service.Name %q", vault.ServiceName, service.Name)
+	}
+}
+
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, os.ErrInvalid }
+
+// Under the Windows SCM stderr is invalid; log lines must still reach the file.
+func TestLogReachesFileWhenConsoleFails(t *testing.T) {
+	var file bytes.Buffer
+	w := fileFirst{file: &file, console: brokenWriter{}}
+	if n, err := w.Write([]byte("venus-agent starting\n")); err != nil || n != 21 {
+		t.Fatalf("write: n=%d err=%v", n, err)
+	}
+	if file.String() != "venus-agent starting\n" {
+		t.Fatalf("file got %q", file.String())
 	}
 }

@@ -2,6 +2,7 @@ package edge
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -141,7 +142,7 @@ func TestParentNVRFailMakesViaNVRChecksUnknown(t *testing.T) {
 func TestNewAdapterWiresVaultDevicesAndTLS(t *testing.T) {
 	dir := t.TempDir()
 	c, _ := parentFixture()
-	c.Database = dir + "/edge.db"
+	c.Database = filepath.Join(dir, "edge.db")
 	c.FFmpeg = "/opt/ffmpeg"
 	c.DeviceTLS = map[string]model.DeviceTLS{"nvr-01": {CAFile: "ca.pem", PinSHA256: "ab"}}
 	a, e := NewAdapter(c)
@@ -157,7 +158,7 @@ func TestNewAdapterWiresVaultDevicesAndTLS(t *testing.T) {
 	if p := a.TLS["nvr-01"]; p.CAFile != "ca.pem" || p.PinSHA256 != "ab" {
 		t.Fatalf("tls policy %+v", p)
 	}
-	if VaultPath(c) != dir+"/vault.json" {
+	if VaultPath(c) != filepath.Join(dir, "vault.json") {
 		t.Fatalf("default vault path %s", VaultPath(c))
 	}
 }

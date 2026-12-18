@@ -20,3 +20,6 @@ func checkKeyPermissions(keyPath string) error {
 	}
 	return nil
 }
+
+// restrictFile is a no-op outside Windows: the file is created 0600.
+func restrictFile(string) error { return nil }
