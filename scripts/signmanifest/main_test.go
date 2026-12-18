@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -89,7 +90,10 @@ func TestCLIEndToEnd(t *testing.T) {
 	}
 	pub := strings.TrimPrefix(strings.TrimSpace(out.String()), "UPDATE_SIGNING_PUBLIC_KEY=")
 	st, _ := os.Stat(keyFile)
-	if st.Mode().Perm()&0o077 != 0 {
+	// Mode bits are only meaningful on Unix; on Windows Go reports 0666 for any
+	// writable file and access is governed by NTFS ACLs, so the key must be
+	// kept as a CI secret only (docs/SECURITY.md), never generated on a shared PC.
+	if runtime.GOOS != "windows" && st.Mode().Perm()&0o077 != 0 {
 		t.Fatalf("private key file mode %v is too open", st.Mode())
 	}
 	priv, _ := os.ReadFile(keyFile)

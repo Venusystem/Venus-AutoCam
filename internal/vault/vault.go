@@ -105,7 +105,7 @@ func (s *fileStore) Get(ref string) (Credential, error) {
 	if err := json.Unmarshal(plain, &pc); err != nil {
 		return Credential{}, ErrTampered
 	}
-	return Credential{Username: pc.Username, Password: pc.Password}, nil
+	return Credential(pc), nil
 }
 
 func (s *fileStore) Put(ref string, c Credential) error {
@@ -115,7 +115,7 @@ func (s *fileStore) Put(ref string, c Credential) error {
 	if c.Username == "" {
 		return errors.New("vault: username required")
 	}
-	plain, err := json.Marshal(plainCredential{Username: c.Username, Password: c.Password})
+	plain, err := json.Marshal(plainCredential(c))
 	if err != nil {
 		return err
 	}

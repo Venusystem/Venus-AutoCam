@@ -59,11 +59,3 @@ func (o options) float(key string, def, min, max float64) float64 {
 	}
 	return f
 }
-
-func (o options) integer(key string, def, min, max int) int {
-	n, err := strconv.Atoi(o.values.Get(key))
-	if err != nil || n < min || n > max {
-		return def
-	}
-	return n
-}
