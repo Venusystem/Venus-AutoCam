@@ -41,6 +41,16 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
+# Setup runs this script with Windows PowerShell 5.1. When Setup itself was
+# started from PowerShell 7 (an admin terminal, an RMM tool, CI), 5.1 inherits
+# a PSModulePath that lists PowerShell 7's module folders first and then fails
+# to load built-in modules such as Microsoft.PowerShell.Security (seen in the
+# Windows E2E run). Use the machine's own module path instead.
+if ($PSVersionTable.PSEdition -ne 'Core') {
+  $machinePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
+  $env:PSModulePath = (@((Join-Path $PSHOME 'Modules'), $machinePath) | Where-Object { $_ }) -join ';'
+}
+
 $ServiceName = 'VenusGuardAgent'
 $DataDir = Join-Path $env:ProgramData 'VenusGuard'
 $Exe = Join-Path $PSScriptRoot 'venus-agent.exe'
@@ -103,12 +113,12 @@ function Set-DataAcl([string]$ServiceAccount) {
     Invoke-Icacls @("$DataDir\*", '/reset', '/T', '/C', '/Q')
   }
   # Verify.
-  $acl = Get-Acl -LiteralPath $DataDir
-  $bad = $acl.Access | Where-Object {
-    $sid = try { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { '' }
-    $sid -in @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545')
-  }
-  if ($bad) { throw "ACL verification failed: broad principals still present on $DataDir" }
+  # .NET directly (works in 5.1 and 7) rather than Get-Acl, so verification
+  # does not depend on Microsoft.PowerShell.Security loading.
+  $acl = New-Object System.Security.AccessControl.DirectorySecurity -ArgumentList $DataDir, 'Access'
+  $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+  $bad = @($rules | Where-Object { $_.IdentityReference.Value -in @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545') })
+  if ($bad.Count -gt 0) { throw "ACL verification failed: broad principals still present on $DataDir" }
   if (-not $acl.AreAccessRulesProtected) { throw "ACL verification failed: inheritance still enabled on $DataDir" }
   Write-Log "ACL: $DataDir restricted to SYSTEM, Administrators$(if ($ServiceAccount) { ", $ServiceAccount" })"
 }
