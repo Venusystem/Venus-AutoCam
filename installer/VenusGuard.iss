@@ -179,27 +179,41 @@ begin
   Result := (PageID = EnrollPage.ID) and IsUpgrade;
 end;
 
+function IsRepair(): Boolean;
+begin
+  { Reinstall after an uninstall that kept data: no code, existing identity. }
+  Result := (not IsUpgrade) and (Trim(EnrollPage.Values[1]) = '') and ExistingConfig();
+end;
+
+{ Every message here is a SuppressibleMsgBox: a plain MsgBox is shown even with
+  /SUPPRESSMSGBOXES, and in a /VERYSILENT install nobody can see or answer it, so
+  Setup hangs forever (found by the Windows E2E run: silent repair hung 30 min).
+  Silent installs are validated in InitializeSetup and never rejected here. }
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
-  if (CurPageID = EnrollPage.ID) and not IsUpgrade then
+  if (CurPageID <> EnrollPage.ID) or IsUpgrade or WizardSilent() then Exit;
+  if IsRepair() then
   begin
-    if not IsValidCloudUrl(EnrollPage.Values[0]) then
+    { The cloud address is optional on repair (empty keeps the stored one). }
+    if (Trim(EnrollPage.Values[0]) <> '') and not IsValidCloudUrl(EnrollPage.Values[0]) then
     begin
-      MsgBox('Enter the cloud address starting with https://', mbError, MB_OK);
+      SuppressibleMsgBox('Enter the cloud address starting with https://, or leave it empty to keep the current one.', mbError, MB_OK, IDOK);
       Result := False;
     end
-    else if (Trim(EnrollPage.Values[1]) = '') and ExistingConfig() then
-    begin
-      if MsgBox('No enrollment code entered. Re-use the existing agent identity found in ' + DataDir() + '?',
-                mbConfirmation, MB_YESNO) <> IDYES then
-        Result := False;
-    end
-    else if not IsValidCode(EnrollPage.Values[1]) then
-    begin
-      MsgBox('Enter the enrollment code exactly as shown (letters, digits and dashes).', mbError, MB_OK);
+    else if SuppressibleMsgBox('No enrollment code entered. Re-use the existing agent identity found in ' + DataDir() + '?',
+              mbConfirmation, MB_YESNO, IDYES) <> IDYES then
       Result := False;
-    end;
+  end
+  else if not IsValidCloudUrl(EnrollPage.Values[0]) then
+  begin
+    SuppressibleMsgBox('Enter the cloud address starting with https://', mbError, MB_OK, IDOK);
+    Result := False;
+  end
+  else if not IsValidCode(EnrollPage.Values[1]) then
+  begin
+    SuppressibleMsgBox('Enter the enrollment code exactly as shown (letters, digits and dashes).', mbError, MB_OK, IDOK);
+    Result := False;
   end;
 end;
 
@@ -215,6 +229,20 @@ begin
     begin
       Log('Silent install requires /CLOUDURL=https://... and /ENROLLCODE=...');
       SuppressibleMsgBox('Silent install requires /CLOUDURL=https://... and /ENROLLCODE=...', mbError, MB_OK, IDOK);
+      Result := False;
+    end
+    else if (ExpandConstant('{param:CLOUDURL|}') <> '') and
+            (not IsValidCloudUrl(ExpandConstant('{param:CLOUDURL|}'))) then
+    begin
+      Log('/CLOUDURL must start with https://');
+      SuppressibleMsgBox('/CLOUDURL must start with https://', mbError, MB_OK, IDOK);
+      Result := False;
+    end
+    else if (ExpandConstant('{param:ENROLLCODE|}') <> '') and
+            (not IsValidCode(ExpandConstant('{param:ENROLLCODE|}'))) then
+    begin
+      Log('/ENROLLCODE contains characters other than letters, digits and dashes');
+      SuppressibleMsgBox('/ENROLLCODE contains characters other than letters, digits and dashes', mbError, MB_OK, IDOK);
       Result := False;
     end;
   end;
@@ -241,7 +269,7 @@ begin
   Params := '-File "' + ExpandConstant('{app}\configure-service.ps1') + '" -LogFile "' + LogFile + '"';
   if IsUpgrade then
     Params := Params + ' -Mode Upgrade'
-  else if (Trim(EnrollPage.Values[1]) = '') and ExistingConfig() then
+  else if IsRepair() then
   begin
     { Reinstall after an uninstall that kept data: reuse identity, optionally new cloud URL. }
     Params := Params + ' -Mode Repair';

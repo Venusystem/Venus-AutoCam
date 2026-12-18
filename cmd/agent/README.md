@@ -62,6 +62,24 @@ treated as answered via the parent NVR (as are checks with `"via_parent": true`)
   On its first start the service decrypts it, re-protects it with its own user
   scope and deletes the hand-off file.
 * Other platforms (development/tests): a `0600` file.
+
+## Camera credential vault
+
+`vault.json` (internal/vault) is written by a technician (`discover vault -set`,
+as an administrator) and read by the service, so on Windows it uses DPAPI
+**machine scope** (`dpapi-machine`) with ref-bound entropy, and every write sets
+a protected DACL: SYSTEM, Administrators and the writer full control, the
+service SID (`NT SERVICE\VenusGuardAgent`) read. Trade-off: any local
+administrator can decrypt it; a copy is useless on another machine. A vault
+written by an older build (scheme `dpapi`) is refused with a message to re-enter
+the credentials. Checks whose credential is missing or undecryptable report
+UNKNOWN with a detail naming the ref and the fix (never the secret).
+
+## Logging
+
+`<database dir>/logs/agent.log` (rotated). Under the SCM there is no usable
+console, so log lines go to the file first and to the console only
+best-effort.
 * Fallbacks for development: `-token-file` or `VENUS_AGENT_TOKEN`, used only when
   no enrolled token is stored. Rotated tokens cannot be persisted for fallbacks,
   so rotation is skipped (logged).
@@ -109,6 +127,10 @@ staged and does not exit again.
 
 ## Not verified
 
-Nothing here has been run on real Windows: DPAPI, the service handler, SCM
-install/uninstall, virtual account, ACL, exit-code recovery and in-place binary
-renames are cross-compiled only.
+Verified on Windows Server 2025 (GitHub-hosted runner, `.github/workflows/
+windows-agent-e2e.yml`): service install under the virtual account, delayed
+auto-start, SCM recovery after a killed process, data-directory and vault ACLs,
+DPAPI token hand-off, vault read by the service, heartbeats, incident
+confirm/resolve, uninstall. **Not verified:** Windows 10/11 desktop editions,
+reboot survival, the auto-update binary swap on Windows, a signed binary, and
+any real camera/NVR (the run uses the simulator).

@@ -64,8 +64,22 @@ function Stage([string]$name, [scriptblock]$body) {
   }
 }
 
-function Invoke-Setup([string]$exe, [string[]]$arguments, [string]$what) {
-  $p = Start-Process $exe -Wait -PassThru -ArgumentList $arguments
+# A silent Setup that shows a dialog waits forever for a click nobody can make,
+# so every Setup/uninstall run is bounded and killed (with its child .tmp) on timeout.
+function Invoke-Setup([string]$exe, [string[]]$arguments, [string]$what, [int]$timeoutSec = 300) {
+  $p = Start-Process $exe -PassThru -ArgumentList $arguments
+  if (-not $p.WaitForExit($timeoutSec * 1000)) {
+    Get-Process | Where-Object { $_.Name -like 'VenusGuardSetup*' -or $_.Name -like 'unins*' -or $_.Name -like '_iu*' } |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+    throw "$what did not finish within $timeoutSec s (a dialog in a silent run?); see setup logs"
+  }
+  # Setup and the uninstaller hand off to a temp copy (VenusGuardSetup-*.tmp,
+  # _iu*.tmp); without -Wait's job tracking, make sure those finished too.
+  $deadline = (Get-Date).AddSeconds(120)
+  while ((Get-Process | Where-Object { $_.Name -like 'VenusGuardSetup*' -or $_.Name -like '_iu*' }) -and (Get-Date) -lt $deadline) {
+    Start-Sleep 2
+  }
   if ($p.ExitCode -ne 0) { throw "$what exit code $($p.ExitCode) (see setup logs and logs\install.log)" }
 }
 
@@ -80,7 +94,7 @@ function Show-Diagnostics {
   Write-Host '::group::Diagnostics'
   try {
     $agent = Join-Path $Inst 'venus-agent.exe'
-    foreach ($l in (Join-Path $Data 'logs\install.log'), (Join-Path $Logs 'setup.log')) {
+    foreach ($l in (Join-Path $Data 'logs\install.log'), (Join-Path $Logs 'setup.log'), (Join-Path $Logs 'setup-repair.log')) {
       if (Test-Path $l) { Write-Host "--- $l (tail)"; Get-Content $l -Tail 60 | Out-Host }
     }
     if (Test-Path $agent) {

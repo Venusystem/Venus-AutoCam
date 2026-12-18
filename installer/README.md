@@ -62,11 +62,13 @@ brief / `docs/API_CONTRACT.md`):
 
 - `venus-agent enroll -config C:\ProgramData\VenusGuard\agent.local.json -code CODE`
   — exits 0 on success, non-zero otherwise; stores the token with DPAPI under
-  `C:\ProgramData\VenusGuard`. **Because enrollment runs as the installing
-  administrator and the service runs as a different account, the agent must use
-  DPAPI machine scope (`CRYPTPROTECT_LOCAL_MACHINE`) plus the restrictive file
-  ACL, or re-protect on first service start.** User-scope DPAPI would make the
-  token unreadable by the service.
+  `C:\ProgramData\VenusGuard`. Enrollment runs as the installing administrator
+  and the service runs as `NT SERVICE\VenusGuardAgent`, so `enroll` writes a
+  machine-scope hand-off blob that the service re-protects with its own user
+  scope on first start (verified on Windows Server 2025 in the E2E workflow).
+  The camera credential vault, written by technicians with `discover vault
+  -set`, uses DPAPI machine scope plus a protected per-file DACL instead, because
+  user scope made it unreadable by the service (found in the E2E run).
 - `venus-agent install-service` — registers service `VenusGuardAgent` pointing at
   the installed binary and the ProgramData config. The script then grants the
   service's account (`Win32_Service.StartName`) Modify on the data directory.
