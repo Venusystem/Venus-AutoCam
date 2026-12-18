@@ -76,6 +76,7 @@ jobs:
           Get-ChildItem dist | Format-Table Name, Length
 
       - name: Compile the installer (Inno Setup)
+        id: inno
         run: |
           New-Item -ItemType Directory -Force bin | Out-Null
           Copy-Item dist/venus-agent.exe, dist/discover.exe bin/
@@ -86,8 +87,9 @@ jobs:
           Get-ChildItem installer\output | Format-Table Name, Length
 
       - name: Go unit tests on Windows (DPAPI token store, vault, service, edge)
+        if: ${{ !cancelled() }}
         run: go test -count=1 ./...
 
       - name: Agent as a Windows service, end to end (scripts/e2e/windows-agent-e2e.ps1)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.inno.outcome == 'success' }}
         run: ./scripts/e2e/windows-agent-e2e.ps1 -Installer (Get-ChildItem installer\output\VenusGuardSetup-*.exe).FullName

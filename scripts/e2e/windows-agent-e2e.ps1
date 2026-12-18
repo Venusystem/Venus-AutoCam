@@ -64,6 +64,18 @@ function Stage([string]$name, [scriptblock]$body) {
   }
 }
 
+function Invoke-Setup([string]$exe, [string[]]$arguments, [string]$what) {
+  $p = Start-Process $exe -Wait -PassThru -ArgumentList $arguments
+  if ($p.ExitCode -ne 0) { throw "$what exit code $($p.ExitCode) (see setup logs and logs\install.log)" }
+}
+
+function Get-AgentId {
+  $out = & (Join-Path $Inst 'venus-agent.exe') status -config $cfgPath 2>&1
+  $line = $out | Where-Object { $_ -match '^Agent ID:\s+(\S+)' } | Select-Object -First 1
+  if (-not $line) { throw "no agent ID in status output" }
+  return ($line -replace '^Agent ID:\s+', '').Trim()
+}
+
 function Show-Diagnostics {
   Write-Host '::group::Diagnostics'
   try {
@@ -234,21 +246,48 @@ try {
     Driver @('incident', $Cloud, $State, '180', '@agent', 'heartbeat', 'resolved')
   }
 
-  Stage 'Uninstall removes the service and keeps the data' {
-    if ($Installer) {
+  if ($Installer) {
+    Stage 'Upgrade: rerun the installer over the running install' {
+      $before = Get-AgentId
+      Invoke-Setup $Installer @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$(Join-Path $Logs 'setup-upgrade.log')`"") 'upgrade'
+      if ((Get-Service VenusGuardAgent).Status -ne 'Running') { throw 'service not running after upgrade' }
+      $after = Get-AgentId
+      if ($after -ne $before) { throw "agent identity changed on upgrade: $before -> $after" }
+      Driver @('wait', $Cloud, $State, '120', 'nvr-01=healthy', 'cam-02=healthy')
+    }
+    Stage 'Default uninstall keeps data; reinstall reuses the identity (no new code)' {
+      $before = Get-AgentId
       $unins = Get-ChildItem $Inst -Filter 'unins*.exe' | Select-Object -First 1
       if (-not $unins) { throw 'uninstaller not found' }
-      $p = Start-Process $unins.FullName -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
-      if ($p.ExitCode -ne 0) { throw "uninstaller exit code $($p.ExitCode)" }
-      # The uninstaller removes itself asynchronously; give it a moment.
+      Invoke-Setup $unins.FullName @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') 'uninstall'
       Start-Sleep 5
+      if (Get-Service VenusGuardAgent -ErrorAction SilentlyContinue) { throw 'service still registered after uninstall' }
       if (Test-Path (Join-Path $Inst 'venus-agent.exe')) { throw 'program files not removed' }
-    } else {
-      Invoke-Native 'uninstall-service' { & (Join-Path $Inst 'venus-agent.exe') uninstall-service }
+      foreach ($f in 'agent.local.json', 'edge.db', 'vault.json') {
+        if (-not (Test-Path (Join-Path $Data $f))) { throw "$f was removed by a default uninstall" }
+      }
+      # Reinstall without CLOUDURL/ENROLLCODE: the installer's Repair path.
+      Invoke-Setup $Installer @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$(Join-Path $Logs 'setup-repair.log')`"") 'reinstall'
+      $after = Get-AgentId
+      if ($after -ne $before) { throw "identity not reused on reinstall: $before -> $after" }
+      Driver @('wait', $Cloud, $State, '150', 'nvr-01=healthy', 'cam-01=healthy', 'cam-02=healthy')
     }
-    if (Get-Service VenusGuardAgent -ErrorAction SilentlyContinue) { throw 'service still registered' }
-    foreach ($f in 'agent.local.json', 'edge.db', 'vault.json') {
-      if (-not (Test-Path (Join-Path $Data $f))) { throw "$f was removed by uninstall" }
+    Stage 'Uninstall with /PURGEDATA=1 removes service, program files and data' {
+      $unins = Get-ChildItem $Inst -Filter 'unins*.exe' | Select-Object -First 1
+      Invoke-Setup $unins.FullName @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/PURGEDATA=1') 'purge uninstall'
+      Start-Sleep 5
+      if (Get-Service VenusGuardAgent -ErrorAction SilentlyContinue) { throw 'service still registered' }
+      if (Test-Path (Join-Path $Inst 'venus-agent.exe')) { throw 'program files not removed' }
+      $left = @(Get-ChildItem $Data -Recurse -Force -ErrorAction SilentlyContinue)
+      if ($left.Count) { throw "data left after /PURGEDATA=1: $($left.FullName -join ', ')" }
+    }
+  } else {
+    Stage 'uninstall-service removes the service and keeps the data' {
+      Invoke-Native 'uninstall-service' { & (Join-Path $Inst 'venus-agent.exe') uninstall-service }
+      if (Get-Service VenusGuardAgent -ErrorAction SilentlyContinue) { throw 'service still registered' }
+      foreach ($f in 'agent.local.json', 'edge.db', 'vault.json') {
+        if (-not (Test-Path (Join-Path $Data $f))) { throw "$f was removed by uninstall" }
+      }
     }
   }
 } catch {

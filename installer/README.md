@@ -9,7 +9,7 @@ reboot and ACLs must be verified on a clean Windows 10/11 and Windows Server
 
 | File | Purpose |
 |---|---|
-| `VenusGuard.iss` | Inno Setup 6.3+ script: files, enrollment wizard page, upgrade and uninstall logic |
+| `VenusGuard.iss` | Inno Setup 6.4+ script: files, enrollment wizard page, upgrade and uninstall logic |
 | `configure-service.ps1` | ACLs, `agent.local.json`, `venus-agent enroll`, `venus-agent install-service`, recovery policy, start. Used by the installer and for manual repair |
 
 ## What the installer does

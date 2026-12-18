@@ -1,4 +1,4 @@
-; Venus Guard edge agent installer (Inno Setup 6.3+).
+; Venus Guard edge agent installer (Inno Setup 6.4+; CI and E2E use the runner's 6.7).
 ;
 ; Build (after bin\venus-agent.exe exists):
 ;   ISCC.exe /DAppVersion=1.2.3 installer\VenusGuard.iss
@@ -284,10 +284,9 @@ begin
   if Pos('/PURGEDATA', Uppercase(GetCmdTail())) > 0 then PurgeData := True;
   if UninstallSilent() then Exit;
 
-  Form := CreateCustomForm();
+  { Inno Setup 6.4+ signature: client width/height and keep-size flags. }
+  Form := CreateCustomForm(ScaleX(420), ScaleY(170), False, False);
   try
-    Form.ClientWidth := ScaleX(420);
-    Form.ClientHeight := ScaleY(170);
     Form.Caption := 'Uninstall Venus Guard Agent';
     Lbl := TNewStaticText.Create(Form);
     Lbl.Parent := Form;
