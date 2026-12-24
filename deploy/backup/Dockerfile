@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Venus Guard backup runner: pg_dump 16 + age + gpg, nightly schedule.
-FROM postgres:16-bookworm
+FROM postgres:19-bookworm
 RUN apt-get update \
  && apt-get install -y --no-install-recommends age gnupg ca-certificates \
  && rm -rf /var/lib/apt/lists/*
